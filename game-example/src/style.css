@@ -77,7 +77,24 @@ canvas {
   display: none;
 }
 
-#settings-button {
+#paused {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgb(13 17 23 / 0.72);
+  text-align: center;
+  font-size: 1.05rem;
+}
+
+#paused[hidden] {
+  display: none;
+}
+
+#settings-button,
+#fullscreen-button {
   padding: 2px 10px;
   font-size: 1rem;
   background: var(--panel);
@@ -144,6 +161,24 @@ canvas {
 #settings .seed-row input {
   flex: 1;
   min-width: 0;
+}
+
+#settings .hint {
+  opacity: 0.65;
+  font-size: 0.8rem;
+}
+
+/* Fullscreen: fill the viewport while keeping the 640×480 arena undistorted. */
+#stage:fullscreen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+#stage:fullscreen canvas {
+  width: min(100%, 133.333vh);
+  height: auto;
 }
 
 #overlay h2 {

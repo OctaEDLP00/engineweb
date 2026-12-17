@@ -12,11 +12,19 @@
   "dependencies": {
     "@engineweb/async-pathfinder": "workspace:*",
     "@engineweb/audio-synthesis": "workspace:*",
+    "@engineweb/browser-storage": "workspace:*",
     "@engineweb/effect-asset-pipeline": "workspace:*",
+    "@engineweb/fullscreen-manager": "workspace:*",
+    "@engineweb/haptics": "workspace:*",
+    "@engineweb/input-manager": "workspace:*",
     "@engineweb/net-interpolator": "workspace:*",
+    "@engineweb/pointer-lock": "workspace:*",
+    "@engineweb/screen-lifecycle": "workspace:*",
     "@engineweb/signal-ecs": "workspace:*",
     "@engineweb/typed-spatial-hash": "workspace:*",
+    "@engineweb/wake-lock": "workspace:*",
     "@engineweb/wasm-physics-binding": "workspace:*",
+    "@engineweb/web-audio-engine": "workspace:*",
     "@engineweb/worker-terrain": "workspace:*"
   },
   "devDependencies": {

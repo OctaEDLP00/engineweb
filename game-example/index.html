@@ -25,6 +25,13 @@
           <span>Lives <strong id="lives">3</strong></span>
           <span>FPS <strong id="fps">—</strong></span>
           <button
+            id="fullscreen-button"
+            type="button"
+            title="Fullscreen"
+          >
+            ⛶
+          </button>
+          <button
             id="settings-button"
             type="button"
             title="Settings"
@@ -39,6 +46,12 @@
           width="640"
           height="480"
         ></canvas>
+        <div
+          id="paused"
+          hidden
+        >
+          Paused — press <kbd>P</kbd> or <kbd>Start</kbd> to resume
+        </div>
         <div id="overlay">
           <h2>EngineWeb Arena</h2>
           <p id="overlay-text">Collect every orb. Dodge the chasers.</p>
@@ -101,6 +114,13 @@
             />
             Meteors
           </label>
+          <label class="row">
+            <input
+              id="mousedrive"
+              type="checkbox"
+            />
+            Mouse drive <span class="hint">(click the arena to capture the pointer)</span>
+          </label>
           <label>
             Terrain seed
             <span class="seed-row">
@@ -129,8 +149,9 @@
         </div>
       </div>
       <footer>
-        Move with <kbd>WASD</kbd> or <kbd>arrows</kbd> — every system below runs on an
-        <code>@engineweb/*</code> package.
+        Move with <kbd>WASD</kbd>, <kbd>arrows</kbd> or a gamepad
+        (<kbd>stick</kbd>/<kbd>d-pad</kbd>) — pause with <kbd>P</kbd>/<kbd>Start</kbd>. Every system
+        runs on an <code>@engineweb/*</code> package.
       </footer>
     </div>
     <script

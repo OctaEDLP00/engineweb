@@ -1,142 +1,51 @@
+import type { Enemy, LevelData, Orb, Settings, XY } from './types'
+import type { ComponentType, Entity } from '@engineweb/signal-ecs'
+import type { Vec2 } from '@engineweb/async-pathfinder'
 import { AssetPipeline } from '@engineweb/effect-asset-pipeline'
 import { NetInterpolator } from '@engineweb/net-interpolator'
 import { World } from '@engineweb/signal-ecs'
-import type { ComponentType, Entity } from '@engineweb/signal-ecs'
 import { TypedSpatialHash } from '@engineweb/typed-spatial-hash'
 import { findPath } from '@engineweb/async-pathfinder'
-import type { Vec2 } from '@engineweb/async-pathfinder'
 import { SynthEngine } from '@engineweb/audio-synthesis'
 import { WasmPhysicsBinding } from '@engineweb/wasm-physics-binding'
-import { createHeightmapChunk } from '@engineweb/worker-terrain'
-
-const CELL = 32
-const PLAYER_SPEED = 170
-const ENEMY_SPEEDS = { easy: 70, normal: 95, hard: 130 } as const
-const PICKUP_RADIUS = 15
-const HIT_RADIUS = 13
-const IFRAMES_SECONDS = 1.5
-const MAX_ENTITIES = 32
-const SETTINGS_KEY = 'engineweb-arena-settings'
-
-type Difficulty = keyof typeof ENEMY_SPEEDS
-
-interface Settings {
-  volume: number
-  muted: boolean
-  difficulty: Difficulty
-  ghost: boolean
-  meteors: boolean
-  seed: number
-}
-
-const DEFAULT_SETTINGS: Settings = {
-  volume: 0.8,
-  muted: false,
-  difficulty: 'normal',
-  ghost: true,
-  meteors: true,
-  seed: 7,
-}
-
-function loadSettings(): Settings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY)
-    if (!raw) return { ...DEFAULT_SETTINGS }
-    const parsed = JSON.parse(raw) as Partial<Settings>
-    return {
-      volume:
-        typeof parsed.volume === 'number' ?
-          Math.min(1, Math.max(0, parsed.volume))
-        : DEFAULT_SETTINGS.volume,
-      muted: parsed.muted === true,
-      difficulty:
-        parsed.difficulty === 'easy' || parsed.difficulty === 'hard' ? parsed.difficulty : 'normal',
-      ghost: parsed.ghost !== false,
-      meteors: parsed.meteors !== false,
-      seed: Number.isInteger(parsed.seed) ? (parsed.seed as number) : DEFAULT_SETTINGS.seed,
-    }
-  } catch {
-    return { ...DEFAULT_SETTINGS }
-  }
-}
-
-function saveSettings(settings: Settings): void {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
-  } catch {
-    // Private mode or blocked storage: play on with defaults.
-  }
-}
-
-function inputElement(id: string): HTMLInputElement {
-  const element = document.getElementById(id)
-  if (!(element instanceof HTMLInputElement)) throw new Error(`#${id} input missing`)
-  return element
-}
-
-function selectElement(id: string): HTMLSelectElement {
-  const element = document.getElementById(id)
-  if (!(element instanceof HTMLSelectElement)) throw new Error(`#${id} select missing`)
-  return element
-}
-
-interface LevelData {
-  width: number
-  height: number
-  walls: Array<string>
-  playerSpawn: Vec2
-  enemySpawns: Array<Vec2>
-  orbs: Array<Vec2>
-}
-
-interface XY {
-  x: number
-  y: number
-}
-
-interface Enemy {
-  entity: Entity
-  waypoints: Array<Vec2>
-  search: AsyncGenerator<number, Array<Vec2>> | undefined
-  busy: boolean
-  repathIn: number
-}
-
-interface Orb {
-  entity: Entity
-  taken: boolean
-}
-
-function canvas2d(id: string): { ctx: CanvasRenderingContext2D } {
-  const canvas = document.getElementById(id)
-  if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`#${id} canvas missing`)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('2D context unavailable')
-  return { ctx }
-}
-
-function text(id: string): HTMLElement {
-  const element = document.getElementById(id)
-  if (!element) throw new Error(`#${id} element missing`)
-  return element
-}
+import { BrowserStorage } from '@engineweb/browser-storage'
+import { FullscreenManager } from '@engineweb/fullscreen-manager'
+import { Haptics } from '@engineweb/haptics'
+import {
+  Button,
+  InputManager,
+  gamepadAxis,
+  gamepadButton,
+  keyboard,
+} from '@engineweb/input-manager'
+import { PointerLock } from '@engineweb/pointer-lock'
+import { ScreenLifecycle } from '@engineweb/screen-lifecycle'
+import { WakeLock } from '@engineweb/wake-lock'
+import { AudioEngine } from '@engineweb/web-audio-engine'
+import {
+  CELL,
+  ENEMY_SPEEDS,
+  HIT_RADIUS,
+  IFRAMES_SECONDS,
+  MAX_ENTITIES,
+  PICKUP_RADIUS,
+  PLAYER_SPEED,
+} from './const'
+import {
+  canvas2d,
+  text,
+  normalizeSettings,
+  firstGamepad,
+  inputElement,
+  paintBackdrop,
+  Position,
+  positionOf,
+  posStore,
+  createAmbientBuffer,
+  selectElement,
+} from './utils'
 
 // --- signal-ecs stores: Position (x, y) and Score live in flat SoA buffers ---
-const posStore = new Float32Array(MAX_ENTITIES * 2)
-const Position: ComponentType<XY> = {
-  name: 'position',
-  arity: 2,
-  read(entity: Entity, out: Float32Array): XY {
-    out[0] = posStore[entity * 2]
-    out[1] = posStore[entity * 2 + 1]
-    return { x: out[0], y: out[1] }
-  },
-  write(entity: Entity, value: XY): void {
-    posStore[entity * 2] = value.x
-    posStore[entity * 2 + 1] = value.y
-  },
-}
-
 const scoreStore = new Float32Array(MAX_ENTITIES)
 const Score: ComponentType<number> = {
   name: 'score',
@@ -150,72 +59,91 @@ const Score: ComponentType<number> = {
   },
 }
 
-function positionOf(entity: Entity): XY {
-  return { x: posStore[entity * 2], y: posStore[entity * 2 + 1] }
-}
-
-// --- worker-terrain backdrop: heightfield tinted once onto an offscreen canvas ---
-function paintBackdrop(
-  target: CanvasRenderingContext2D,
-  level: LevelData,
-  walls: ReadonlySet<string>,
-  seed: number,
-): void {
-  const chunk = createHeightmapChunk({ size: level.width, lod: 3, seed })
-  const side = Math.sqrt(chunk.positions.length / 3)
-  const heights = new Float32Array(level.width * level.height)
-  let min = Number.POSITIVE_INFINITY
-  let max = Number.NEGATIVE_INFINITY
-  const sample = (gx: number, gy: number): number => {
-    const x0 = Math.floor(gx)
-    const y0 = Math.floor(gy)
-    const x1 = Math.min(side - 1, x0 + 1)
-    const y1 = Math.min(side - 1, y0 + 1)
-    const fx = gx - x0
-    const fy = gy - y0
-    const h = (ix: number, iy: number): number => chunk.positions[(iy * side + ix) * 3 + 1]
-    return (
-      h(x0, y0) * (1 - fx) * (1 - fy) +
-      h(x1, y0) * fx * (1 - fy) +
-      h(x0, y1) * (1 - fx) * fy +
-      h(x1, y1) * fx * fy
-    )
-  }
-  for (let cy = 0; cy < level.height; cy++) {
-    for (let cx = 0; cx < level.width; cx++) {
-      const h = sample(
-        (cx / (level.width - 1)) * (side - 1),
-        (cy / (level.height - 1)) * (side - 1),
-      )
-      heights[cy * level.width + cx] = h
-      if (h < min) min = h
-      if (h > max) max = h
-    }
-  }
-  const span = Math.max(1e-6, max - min)
-  for (let cy = 0; cy < level.height; cy++) {
-    for (let cx = 0; cx < level.width; cx++) {
-      if (walls.has(`${cx},${cy}`)) {
-        target.fillStyle = '#21262d'
-      } else {
-        const t = (heights[cy * level.width + cx] - min) / span
-        const g = Math.round(22 + t * 34)
-        target.fillStyle = `rgb(${g - 6},${g + 8},${g + 14})`
-      }
-      target.fillRect(cx * CELL, cy * CELL, CELL, CELL)
-    }
-  }
-}
-
 async function boot(): Promise<void> {
-  const { ctx } = canvas2d('game')
+  const { canvas, ctx } = canvas2d('game')
+  const stage = text('stage')
   const scoreEl = text('score')
   const livesEl = text('lives')
   const fpsEl = text('fps')
   const overlay = text('overlay')
   const overlayText = text('overlay-text')
   const overlayButton = text('overlay-button')
-  const settings = loadSettings()
+  const pauseHint = text('paused')
+
+  // browser-storage: settings live in IndexedDB, with an in-memory fallback
+  // (private mode, SSR, workers). Keys are namespaced under `settings:`.
+  const settingsStore = (await BrowserStorage.open({ database: 'engineweb-arena' })).namespace(
+    'settings',
+  )
+  const saveSettings = (value: Settings): void => {
+    void settingsStore.set('config', value).catch(() => {})
+  }
+  let stored: Partial<Settings> | undefined
+  try {
+    stored = await settingsStore.get<Partial<Settings>>('config')
+  } catch {
+    stored = undefined
+  }
+  const settings = normalizeSettings(stored)
+
+  // input-manager: actions instead of device branches — keyboard, gamepad
+  // sticks/d-pad and a shared pause binding all feed the same action layer.
+  const input = new InputManager({ target: window, preventDefault: true })
+  input.bind(
+    'move-x',
+    keyboard('KeyA', { scale: -1 }),
+    keyboard('ArrowLeft', { scale: -1 }),
+    keyboard('KeyD'),
+    keyboard('ArrowRight'),
+    gamepadAxis('leftX'),
+    gamepadButton(Button.DpadLeft, { scale: -1 }),
+    gamepadButton(Button.DpadRight),
+  )
+  input.bind(
+    'move-y',
+    keyboard('KeyW', { scale: -1 }),
+    keyboard('ArrowUp', { scale: -1 }),
+    keyboard('KeyS'),
+    keyboard('ArrowDown'),
+    gamepadAxis('leftY'),
+    gamepadButton(Button.DpadUp, { scale: -1 }),
+    gamepadButton(Button.DpadDown),
+  )
+  // `Escape` is deliberately left unbound: the browser keeps it for exiting
+  // fullscreen / pointer lock, and `preventDefault` on it can trap the player.
+  input.bind('pause', keyboard('KeyP'), gamepadButton(Button.Start))
+
+  // haptics: mobile vibration plus dual-rumble on a connected controller.
+  const haptics = new Haptics()
+  const rumble = (duration: number, strongMagnitude: number, weakMagnitude: number): void => {
+    const pad = firstGamepad()
+    if (!pad || !haptics.isGamepadHapticsSupported(pad)) return
+    void haptics.rumble(pad, { duration, strongMagnitude, weakMagnitude })
+  }
+
+  // wake-lock: requested once the player starts, released on game over.
+  const wakeLock = new WakeLock()
+
+  // fullscreen-manager: the stage fills the viewport (with an undistorted fit).
+  const fullscreen = new FullscreenManager()
+  const fullscreenButton = text('fullscreen-button')
+  if (!fullscreen.isSupported) fullscreenButton.hidden = true
+  fullscreenButton.addEventListener('click', () => {
+    void fullscreen.toggle(stage)
+  })
+
+  // pointer-lock: optional "mouse drive" mode — relative movement steers the player.
+  const pointerLock = new PointerLock({ element: canvas })
+  const mouseDriveInput = inputElement('mousedrive')
+  mouseDriveInput.checked = settings.mouseDrive
+  mouseDriveInput.addEventListener('change', () => {
+    settings.mouseDrive = mouseDriveInput.checked
+    if (!settings.mouseDrive && pointerLock.isLocked) void pointerLock.exit()
+    saveSettings(settings)
+  })
+  canvas.addEventListener('click', () => {
+    if (settings.mouseDrive && !pointerLock.isLocked) void pointerLock.request(canvas)
+  })
 
   // effect-asset-pipeline: level geometry arrives through the resilient loader
   const assets = new AssetPipeline({ concurrency: 2 })
@@ -280,16 +208,40 @@ async function boot(): Promise<void> {
     )
   }
 
-  // audio-synthesis: created on click (browser gesture requirement)
+  // audio-synthesis (FM blips) + web-audio-engine (graph, buses, spatial
+  // playback): both are created on click, the browser gesture requirement.
   let synth: SynthEngine | undefined
+  let audio: AudioEngine | undefined
   const applyAudio = (): void => {
-    synth?.setMasterVolume(settings.muted ? 0 : settings.volume)
+    const level = settings.muted ? 0 : settings.volume
+    synth?.setMasterVolume(level)
+    audio?.getBus('ambient')?.setVolume(level)
   }
   overlayButton.addEventListener('click', () => {
     void (async () => {
-      synth = new SynthEngine(new AudioContext())
+      const context = new AudioContext()
+      synth = new SynthEngine(context)
       await synth.init()
+      audio = new AudioEngine(context)
+      // Ambient drone pinned to the arena centre: walking away attenuates it
+      // and strafing left/right pans it across the stereo field.
+      audio
+        .createBus('ambient', { volume: settings.muted ? 0 : settings.volume })
+        .play(createAmbientBuffer(context), {
+          loop: true,
+          volume: 0.35,
+          spatial: {
+            position: { x: level.width * CELL * 0.5, y: level.height * CELL * 0.5, z: 0 },
+            refDistance: 140,
+            maxDistance: level.width * CELL,
+            rolloffFactor: 1,
+            panningModel: 'equalpower',
+            distanceModel: 'inverse',
+          },
+        })
+      await audio.resume()
       applyAudio()
+      void wakeLock.request()
       overlay.hidden = true
     })()
   })
@@ -351,14 +303,6 @@ async function boot(): Promise<void> {
     saveSettings(settings)
   })
 
-  const keys = new Set<string>()
-  window.addEventListener('keydown', event => {
-    keys.add(event.code)
-  })
-  window.addEventListener('keyup', event => {
-    keys.delete(event.code)
-  })
-
   const blip = (frequency: number): void => {
     synth?.playVoice({
       frequency,
@@ -379,12 +323,28 @@ async function boot(): Promise<void> {
   let fpsEma = 60
   let last = performance.now()
 
+  // screen-lifecycle: hidden / frozen / backgrounded tabs suspend the whole
+  // simulation and the audio graph; coming back resumes both exactly once.
+  const lifecycle = new ScreenLifecycle({
+    onPause: () => {
+      pauseHint.hidden = false
+      void audio?.suspend()
+    },
+    onResume: () => {
+      pauseHint.hidden = true
+      last = performance.now()
+      void audio?.resume()
+    },
+  })
+
   const endGame = (message: string): void => {
     over = true
     overlayText.textContent = message
     overlayButton.textContent = 'Play again'
     overlay.hidden = false
     overlayButton.onclick = () => location.reload()
+    void wakeLock.release()
+    void pointerLock.exit()
   }
 
   const advanceSearch = (enemy: Enemy): void => {
@@ -400,6 +360,13 @@ async function boot(): Promise<void> {
   }
 
   const frame = (now: number): void => {
+    // input-manager samples the gamepads and commits keyboard/pointer edges.
+    input.update(now)
+    if (!over && input.isJustPressed('pause')) {
+      if (lifecycle.isPaused) lifecycle.resume()
+      else lifecycle.pause()
+    }
+
     // Clamp both ends: tab-switch spikes can't eat the simulation and
     // same-millisecond frames must never feed `step` a zero delta.
     const dt = Math.min(0.05, Math.max(1 / 1000, (now - last) / 1000))
@@ -407,15 +374,21 @@ async function boot(): Promise<void> {
     fpsEma += (1 / Math.max(dt, 1e-4) - fpsEma) * 0.05
     fpsEl.textContent = String(Math.round(fpsEma))
 
-    if (!over) {
-      // player movement with wall checks
+    if (!over && !lifecycle.isPaused) {
+      // player movement with wall checks: one action layer over keyboard,
+      // gamepad stick/d-pad and (optionally) pointer-lock relative movement.
       const pos = positionOf(player)
-      let dx = 0
-      let dy = 0
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1
-      if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1
-      if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1
-      if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1
+      const move = input.getVector('move-x', 'move-y') // reused object, zero-GC
+      let dx = move.x
+      let dy = move.y
+      if (settings.mouseDrive && pointerLock.isLocked) {
+        const mouse = pointerLock.consumeMovement() // reused object, zero-GC
+        const mouseLength = Math.hypot(mouse.x, mouse.y)
+        if (mouseLength > 0) {
+          dx += mouse.x / mouseLength
+          dy += mouse.y / mouseLength
+        }
+      }
       if (dx !== 0 || dy !== 0) {
         const length = Math.hypot(dx, dy)
         const next: XY = {
@@ -425,6 +398,9 @@ async function boot(): Promise<void> {
         const cell = toCell(next)
         if (passable(cell.x, cell.y)) Position.write(player, next)
       }
+      // web-audio-engine: the listener rides the player, so the ambient drone
+      // pans and attenuates with real arena distance (no per-frame allocation).
+      audio?.setListenerPosition(posStore[player * 2], posStore[player * 2 + 1], 0)
       iframes = Math.max(0, iframes - dt)
 
       // async-pathfinder: one slice per chaser per frame, staggered repaths
@@ -477,6 +453,7 @@ async function boot(): Promise<void> {
           orb.taken = true
           Score.write(player, scoreStore[player] + 1)
           blip(880)
+          haptics.vibrate(12)
           if (scoreStore[player] >= orbs.length) endGame('You collected every orb — you win!')
         }
       }
@@ -487,6 +464,8 @@ async function boot(): Promise<void> {
           lives -= 1
           livesEl.textContent = String(Math.max(0, lives))
           blip(140)
+          haptics.vibrate([40, 60, 40])
+          rumble(240, 0.9, 0.35)
           if (lives <= 0) {
             endGame('Caught! Game over.')
             break
