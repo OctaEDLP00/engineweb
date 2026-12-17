@@ -1,7 +1,7 @@
 # AGENTS.md — engineweb
 
 pnpm workspace monorepo (Node `>=20`, pnpm `12.11.2`, ESM-only `"type": "module"`).
-9 independent publishable packages under `packages/*` (`@engineweb/*`); docs site in `docs/` (Astro Starlight, private).
+27 independent publishable packages under `packages/*` (`@engineweb/*`); docs site in `docs/` (Astro Starlight, private).
 
 ## Layout
 
@@ -26,9 +26,27 @@ pnpm docs:dev                                 # local docs site
 ```
 
 - Per-package build is `tsdown index.ts --format esm --dts --clean` — always run from the package dir semantics above; never point tsdown at `src/`.
-- Per-package test is `vitest run --passWithNoTests`. There are currently **no test files** in the repo, so an empty pass is expected, not a misconfiguration. Focused run: `pnpm --filter @engineweb/<name> exec vitest run <path>`.
+- Per-package test is `vitest run --passWithNoTests`. Packages carry colocated
+  `*.test.ts` (vitest); focused run: `pnpm --filter @engineweb/<name> exec vitest run <path>`.
 - No `typecheck` script. Type errors surface via `pnpm build` (dts) — verify type changes by building the touched package.
 - No CI workflows in repo; local `format → lint → build → test` is the verification chain.
+
+## tools/tsup-rs
+
+Experimental tsup-compatible bundler in Rust (oxc + local `tsc` for `--dts`).
+Covers only the flags the repo uses: `<entry…> --format esm --dts
+--clean/--no-clean --out-dir --external --no-external --silent`
+(`--no-fixed-extension` accepted as no-op). Single-file scope-hoisted ESM, no
+code splitting/renaming — collisions, cycles, CJS, and dynamic relative
+`import()` are hard errors. Not wired into any `build` script; try per package
+with `--out-dir` pointed at a temp dir (never at `dist/`).
+
+```bash
+cd tools/tsup-rs && cargo test && cargo clippy && cargo fmt --check
+```
+
+Requires `rustc >= 1.97`. `target/` is gitignored locally and prettier-ignored
+at root; `Cargo.lock` is committed. See `tools/tsup-rs/README.md`.
 
 ## Conventions
 
