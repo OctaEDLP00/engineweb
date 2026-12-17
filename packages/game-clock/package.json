@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/game-clock",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Game clocks: scaled time, pauses, simulated time, timers and countdowns with zero allocation per tick",
   "keywords": ["clock", "timer", "delta-time", "time-scale", "countdown", "game", "simulation"],
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/replay-recorder",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Input recording and playback for replays and debugging: tick-stamped frames, deterministic state queries and a validated JSON format",
   "keywords": ["replay", "recorder", "playback", "inputs", "determinism", "debugging", "game"],
   "type": "module",

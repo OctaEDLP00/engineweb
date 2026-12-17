@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/game-loop",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Game loop with fixed timestep, render interpolation, frame clamping and pluggable timing sources",
   "keywords": [
     "game-loop",

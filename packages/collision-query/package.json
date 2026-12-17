@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/collision-query",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "General-purpose collision queries: zero-allocation narrow-phase tests on raw primitives plus a broad-phase world built on typed-spatial-hash",
   "keywords": [
     "collision",
