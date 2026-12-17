@@ -1,5 +1,6 @@
 dist
 build
+target
 pnpm-lock.yaml
 yarn.lock
 bun.lock
