@@ -31,23 +31,6 @@ pnpm docs:dev                                 # local docs site
 - No `typecheck` script. Type errors surface via `pnpm build` (dts) — verify type changes by building the touched package.
 - No CI workflows in repo; local `format → lint → build → test` is the verification chain.
 
-## tools/tsup-rs
-
-Experimental tsup-compatible bundler in Rust (oxc + local `tsc` for `--dts`).
-Covers only the flags the repo uses: `<entry…> --format esm --dts
---clean/--no-clean --out-dir --external --no-external --silent`
-(`--no-fixed-extension` accepted as no-op). Single-file scope-hoisted ESM, no
-code splitting/renaming — collisions, cycles, CJS, and dynamic relative
-`import()` are hard errors. Not wired into any `build` script; try per package
-with `--out-dir` pointed at a temp dir (never at `dist/`).
-
-```bash
-cd tools/tsup-rs && cargo test && cargo clippy && cargo fmt --check
-```
-
-Requires `rustc >= 1.97`. `target/` is gitignored locally and prettier-ignored
-at root; `Cargo.lock` is committed. See `tools/tsup-rs/README.md`.
-
 ## Conventions
 
 - Prettier: no semicolons, single quotes, 2-space indent, LF, trailing commas `all`. ESLint additionally warns on non-generic `Array<T>` (`@typescript-eslint/array-type`: use `Array<T>`, not `T[]`, except `readonly` simple) and single-semicolon style.
