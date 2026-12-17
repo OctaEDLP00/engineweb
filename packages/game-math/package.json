@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/game-math",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Math utilities for games: zero-GC Vec2/Vec3 ops, interpolation, easing curves and angle helpers",
   "keywords": ["math", "vector", "vec2", "vec3", "lerp", "easing", "curve", "angle", "game"],
   "type": "module",

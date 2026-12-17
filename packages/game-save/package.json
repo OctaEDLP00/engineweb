@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/game-save",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Versioned game saves: schema versioning, step-by-step data migrations, pluggable codecs and a backend-agnostic save manager",
   "keywords": [
     "save",

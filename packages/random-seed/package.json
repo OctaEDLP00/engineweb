@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/random-seed",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Reproducible seeded randomness for games: deterministic PRNG streams, derived forks, in-place shuffles and state snapshots",
   "keywords": [
     "random",

@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/pointer-lock",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "SSR-safe Pointer Lock API wrapper for FPS / 3D games: mouse capture, accumulated relative movement and zero-GC per-frame consumption",
   "keywords": [
     "pointer-lock",

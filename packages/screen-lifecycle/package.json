@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/screen-lifecycle",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Pause and resume browser games on visibility, focus and page lifecycle transitions (Page Visibility + Page Lifecycle)",
   "keywords": [
     "game-loop",

@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/web-audio-engine",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Web Audio graph engine for games: buses, routing, effects, spatialization and deterministic lifecycle",
   "keywords": ["audio", "webaudio", "audio-graph", "mixer", "bus", "effects", "spatial", "panner"],
   "type": "module",

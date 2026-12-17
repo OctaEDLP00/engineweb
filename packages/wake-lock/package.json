@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/wake-lock",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Screen Wake Lock for browser games: keep the display awake and automatically re-acquire the lock after visibility changes",
   "keywords": [
     "wake-lock",

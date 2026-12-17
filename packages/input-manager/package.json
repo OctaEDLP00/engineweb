@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/input-manager",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Device-independent input for browser games: actions, input maps, contexts, keyboard, pointer and Xbox / PlayStation / Switch gamepads",
   "keywords": [
     "input",

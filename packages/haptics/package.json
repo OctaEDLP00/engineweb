@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/haptics",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Vibration and haptic feedback for browser games: navigator.vibrate patterns plus dual-rumble Gamepad actuators",
   "keywords": ["haptics", "vibration", "rumble", "dual-rumble", "gamepad", "mobile", "browser"],
   "type": "module",

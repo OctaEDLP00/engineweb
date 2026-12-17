@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/render-device",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Graphics device detection and lifecycle: WebGPU/WebGL capability probing, unified context-loss handling and deterministic teardown",
   "keywords": [
     "webgpu",

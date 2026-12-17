@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/event-bus",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Typed decoupled event bus for games: wildcard listeners, once handlers, error isolation and zero-allocation emit",
   "keywords": ["events", "event-bus", "pubsub", "observer", "signals", "typed", "game"],
   "type": "module",

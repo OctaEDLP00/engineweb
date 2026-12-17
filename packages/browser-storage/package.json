@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/browser-storage",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Persistence for browser games: IndexedDB key/value storage, Cache API assets and an in-memory backend for tests and SSR",
   "keywords": [
     "storage",

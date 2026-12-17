@@ -1,6 +1,6 @@
 {
   "name": "@engineweb/fullscreen-manager",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "SSR-safe Fullscreen API manager: request, exit, toggle, state tracking and error handling with webkit fallbacks",
   "keywords": ["fullscreen", "fullscreen-api", "dom", "browser", "game", "ssr", "zero-dependency"],
   "type": "module",
