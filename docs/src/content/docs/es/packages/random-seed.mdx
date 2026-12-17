@@ -1,0 +1,152 @@
+---
+title: '@engineweb/random-seed'
+description: 'Aleatoriedad reproducible con semilla: flujos PRNG deterministas, forks y snapshots para replay.'
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Aleatoriedad reproducible con semilla para juegos — flujos PRNG deterministas con helpers de entero/float/pick/shuffle, forks derivados y snapshots de estado exactos para repeticiones.
+
+La misma semilla produce la misma secuencia en cada motor y en cada ejecución: eso es lo que hace depurables los mundos procedurales, las tablas de botín y los bugs de simulación. Los dibujos en caliente no asignan memoria.
+
+<Badge text="sfc32 + mulberry32" variant="success" />
+<Badge text="dibujos sin GC" variant="note" />
+<Badge text="snapshots de replay" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/random-seed"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Flujos deterministas" icon="rocket">
+    `sfc32` (estado de 128 bits, el predeterminado) y `mulberry32` (32 bits, más liviano) tras una misma API — misma semilla, misma secuencia, para siempre.
+  </Card>
+  <Card title="Cualquier semilla" icon="puzzle">
+    Semillas numéricas (`42`) o de texto (`'world'`, hasheadas con FNV-1a). Las semillas vecinas no abren estados correlacionados.
+  </Card>
+  <Card title="Dibujos pensados para juegos" icon="random">
+    `next()`, `int()` inclusivo y sin sesgo, `float()`, `bool()`, `pick()` y un `shuffle()` Fisher–Yates in place.
+  </Card>
+  <Card title="Subsistemas independientes" icon="git-branch">
+    `fork('terrain')` / `fork('loot')` derivan flujos hijos reproducibles sin consumir al padre.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="random-seed" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Mundo con semilla">
+
+```typescript
+import { Random } from '@engineweb/random-seed'
+
+// Misma semilla → mismo mundo, en cada máquina
+const terrain = new Random('island-7')
+const height = terrain.float(0, 1)
+const trees = terrain.int(4, 12)
+```
+
+  </TabItem>
+  <TabItem label="Forks">
+
+```typescript
+const world = new Random('island-7')
+const loot = world.fork('loot')
+const weather = world.fork('weather')
+
+loot.pick(['sword', 'shield', 'potion'])
+weather.bool(0.3) // ¿llueve hoy?
+```
+
+  </TabItem>
+  <TabItem label="Snapshot de replay">
+
+```typescript
+const rng = new Random('run-12')
+rng.int(1, 6)
+
+const checkpoint = rng.saveState() // Uint32Array(4), o rellená el tuyo
+
+// …más tarde, tras cargar una partida
+rng.restoreState(checkpoint)
+rng.int(1, 6) // continúa exactamente donde quedó
+```
+
+  </TabItem>
+  <TabItem label="Shuffle in place">
+
+```typescript
+const rng = new Random('deck')
+const deck = [1, 2, 3, 4, 5, 6, 7, 8]
+rng.shuffle(deck) // permuta el mismo `deck` y lo devuelve
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="No es un CSPRNG">
+  `sfc32` y `mulberry32` son generadores rápidos y no criptográficos. Nunca los uses para tokens,
+  contraseñas ni nada relacionado con seguridad.
+</Aside>
+
+## Referencia de la API
+
+### `new Random(seed?, options?)`
+
+| Opción      | Descripción                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| `seed`      | `number` o `string`. Predeterminado `0`. Los números deben ser finitos; los textos se hashean con FNV-1a. |
+| `algorithm` | `'sfc32'` (predeterminado) o `'mulberry32'`.                                                  |
+
+Lanza `TypeError` si la semilla no es finita ni texto, las opciones no son un objeto o el algoritmo es desconocido.
+
+### Propiedades
+
+| Propiedad   | Descripción                                    |
+| ----------- | ---------------------------------------------- |
+| `seed`      | Semilla con la que se creó (o con la que se `reset`) el flujo. |
+| `algorithm` | `'sfc32'` o `'mulberry32'`.                    |
+
+### Métodos
+
+| Método                            | Descripción                                                                                                                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reset(seed?)`                    | Reinicia el flujo desde su semilla; el siguiente dibujo repite el primero.                                                                                                                       |
+| `next(): number`                  | Dibujo uniforme en `[0, 1)`.                                                                                                                                                                    |
+| `int(min, max): number`           | Entero uniforme en `[min, max]` — **ambos extremos incluidos**, con muestreo por rechazo (sin sesgo de módulo). Lanza `RangeError` con límites inválidos.                                        |
+| `float(min, max): number`         | Float uniforme en `[min, max)`.                                                                                                                                                                 |
+| `bool(probability?): boolean`     | `true` con la probabilidad indicada (predeterminado `0.5`).                                                                                                                                     |
+| `pick(items): T`                  | Elemento uniforme de un array no vacío; lanza `RangeError` si está vacío.                                                                                                                       |
+| `shuffle(items): Array<T>`        | Fisher–Yates **in place**; devuelve el mismo array para que se encadene.                                                                                                                        |
+| `fork(label): Random`             | Flujo hijo independiente con semilla `"<seed>:<label>"`. No consume al padre.                                                                                                                   |
+| `saveState(out?): Uint32Array`    | Snapshot del estado del generador (reutiliza `out` si se le pasa).                                                                                                                              |
+| `restoreState(state)`             | Continúa exactamente desde un snapshot.                                                                                                                                                         |
+
+### Helpers independientes
+
+```typescript
+hashSeed(seed: string | number): number // FNV-1a / >>> 0 → uint32
+hashString(value: string): number // FNV-1a de 32 bits
+expandSeed(seed: string | number): Uint32Array // splitmix32 → 4 palabras de estado
+mulberry32(state: Uint32Array): number // generador crudo, salida uint32
+sfc32(state: Uint32Array): number // generador crudo, salida uint32
+```
+
+## Notas
+
+- **¿Por qué no `Math.random`?** No se le puede poner semilla, así que un bug de generación procedural es irreproducible. Dejá `Math.random` para donde la determinabilidad no importe.
+- **`int()` no tiene sesgo.** Los valores por encima del múltiplo más grande del rango se descartan (muestreo por rechazo), así que todos los intervalos son igual de probables.
+- **Ranges amplios** (`max - min + 1 > 2^32`) caen al dibujo float — sigue siendo determinista, solo que sin muestreo por rechazo.
+- **`fork()` se deriva de la semilla, no de la posición actual**, así que bifurcar es estable sin importar cuántos dibujos haya hecho el padre.
+- **Alcance sin GC.** `next`, `int`, `float`, `bool`, `pick` y `shuffle` no asignan memoria; `saveState()` solo asigna si no le pasás un buffer.

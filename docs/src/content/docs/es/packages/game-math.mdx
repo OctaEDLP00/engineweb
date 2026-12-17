@@ -1,0 +1,176 @@
+---
+title: '@engineweb/game-math'
+description: Vectores sin GC, interpolación, curvas de easing y utilidades de ángulos para juegos.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Utilidades matemáticas para juegos — operaciones `Vec2`/`Vec3` sin GC, interpolación escalar, helpers de ángulo, curvas de easing y muestreo de splines.
+
+Cada operación en el camino caliente escribe en un objeto `out` que provee el llamador, así que un bucle de frame no asigna memoria. Nada depende de otro paquete del workspace.
+
+<Badge text="vectores sin GC" variant="success" />
+<Badge text="independiente del frame rate" variant="note" />
+<Badge text="easing + splines" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/game-math"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Helpers escalares" icon="rocket">
+    `clamp`, `lerp`, `inverseLerp`, `remap`, `damp` (independiente del frame rate), `smoothstep`, `moveTowards`, `wrap`, `approxEqual`.
+  </Card>
+  <Card title="Vectores sin GC" icon="puzzle">
+    Las operaciones de `Vec2` y `Vec3` aceptan un destino `out` opcional — pasalo y el bucle no asigna nada.
+  </Card>
+  <Card title="Ángulos por el camino corto" icon="rotate-counter-clockwise">
+    `angleDelta`, `lerpAngle` y `moveTowardsAngle` trabajan sobre el arco más corto, costura incluida.
+  </Card>
+  <Card title="Curvas para todo" icon="graph">
+    Curvas `ease.*` al estilo Penner, Béziers cúbicos, splines Catmull-Rom y muestreo de polilíneas para rieles de cámara.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="game-math" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Escalares">
+
+```typescript
+import { clamp, damp, lerp } from '@engineweb/game-math'
+
+const health = clamp(damage, 0, 100)
+const alpha = lerp(0, 1, progress)
+
+// Suavizado independiente del frame rate — seguro con cualquier dt
+camera.x = damp(camera.x, target.x, 8, dt)
+```
+
+  </TabItem>
+  <TabItem label="Vectores (sin GC)">
+
+```typescript
+import { normalize2, vec2 } from '@engineweb/game-math'
+
+const scratch = vec2()
+const velocity = normalize2({ x: 3, y: 4 }, scratch) // (0.6, 0.8)
+// `scratch` se reutiliza cada frame: sin asignaciones en el bucle
+```
+
+  </TabItem>
+  <TabItem label="Ángulos">
+
+```typescript
+import { angleDelta, moveTowardsAngle, toRadians } from '@engineweb/game-math'
+
+const heading = toRadians(90)
+const turn = angleDelta(heading, targetHeading) // diferencia con signo más corta
+const next = moveTowardsAngle(heading, targetHeading, turnSpeed * dt)
+```
+
+  </TabItem>
+  <TabItem label="Easing y curvas">
+
+```typescript
+import { applyEase, samplePolyline } from '@engineweb/game-math'
+
+const offset = lerp(0, 40, applyEase('easeOutBack', t))
+
+const rail = [0, 0, 100, 0, 100, 100]
+const camera = samplePolyline(rail, 3, 0.25) // { x: 50, y: 0 }
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="`damp` en vez de `lerp` para la cámara">
+  Interpolar con un `t` fijo por frame hace que el movimiento dependa del frame rate.
+  `damp(current, target, lambda, dt)` recibe el delta de tiempo y converge a la misma velocidad en
+  pantallas de 60 Hz y 144 Hz.
+</Aside>
+
+## Referencia de la API
+
+### Escalares
+
+| Función                                      | Descripción                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `clamp(value, min, max)`                     | Limita a `[min, max]`. Lanza `RangeError` si `min > max`.                              |
+| `lerp(a, b, t)`                              | Interpolación lineal; `t` no se limita (extrapola).                                    |
+| `inverseLerp(a, b, value)`                   | Dónde queda `value` entre `a` y `b`, como `0..1`. `0` cuando `a === b`.                |
+| `remap(value, inMin, inMax, outMin, outMax)` | Mapea un rango a otro.                                                                 |
+| `damp(current, target, lambda, dt)`          | Suavizado exponencial independiente del frame rate.                                    |
+| `smoothstep(e0, e1, v)` / `smootherstep(…)`  | Interpolación Hermite (quíntica), limitada a `[0, 1]`.                                 |
+| `moveTowards(current, target, maxDelta)`     | Avanza hacia un valor sin sobrepasarlo.                                                |
+| `wrap(value, min, max)`                      | Envuelve en `[min, max)` (mundos toroidales).                                          |
+| `approxEqual(a, b, epsilon?)`                | Comparación de flotantes con un épsilon absoluto.                                      |
+
+### `Vec2` / `Vec3`
+
+Cada operación acepta un parámetro final `out` opcional; sin él se devuelve un objeto nuevo.
+
+```typescript
+add2(a, b, out?) sub2(a, b, out?) scale2(a, scalar, out?) mul2(a, b, out?)
+dot2(a, b) cross2(a, b) length2(a) lengthSq2(a) distance2(a, b) distanceSq2(a, b)
+normalize2(a, out?) negate2(a, out?) lerp2(a, b, t, out?) rotate2(a, radians, out?)
+perp2(a, out?) angle2(a) fromAngle2(radians, out?) setLength2(a, length, out?)
+limit2(a, max, out?) vec2(x?, y?, out?)
+```
+
+```typescript
+vec3(x?, y?, z?, out?) add3 sub3 scale3 dot3 cross3 length3 lengthSq3
+distance3 distanceSq3 normalize3 lerp3
+```
+
+### Ángulos
+
+| Función                                     | Descripción                                             |
+| ------------------------------------------- | ------------------------------------------------------- |
+| `toRadians(deg)` / `toDegrees(rad)`         | Conversión de grados.                                   |
+| `normalizeAngle(rad)`                       | A `[0, 2π)`.                                            |
+| `angleDelta(from, to)`                      | Diferencia con signo más corta en `(-π, π]`.            |
+| `lerpAngle(from, to, t)`                    | Interpola por el arco más corto.                        |
+| `moveTowardsAngle(rad, target, maxDelta)`   | Gira hacia un objetivo sin sobrepasar.                  |
+| `angleToVector(rad)`                        | Unitario `(x, y)` en esa dirección.                     |
+
+### Easing
+
+```typescript
+ease.linear
+ease.easeInQuad / easeOutQuad / easeInOutQuad
+ease.easeInCubic / easeOutCubic / easeInOutCubic
+ease.easeInSine / easeOutSine / easeInOutSine
+ease.easeInExpo / easeOutExpo
+ease.easeOutBack
+applyEase(name: EaseName, t: number): number
+```
+
+### Curvas
+
+| Función                                             | Descripción                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------- |
+| `cubicBezier(p0, p1, p2, p3, t)`                    | Bézier cúbico escalar.                                              |
+| `cubicBezierPoint(p0, p1, p2, p3, t, out?)`         | Trayectoria Bézier cúbica 2D.                                       |
+| `catmullRom(p0, p1, p2, p3, t)`                     | Spline que pasa exactamente por `p1`/`p2`.                          |
+| `catmullRomPoint(p0, p1, p2, p3, t, out?)`          | Versión 2D.                                                         |
+| `samplePolyline(points, count, t, out?)`            | Recorre una polilínea plana `[x, y, …]`; `t` se limita a `[0, 1]`.  |
+
+## Notas
+
+- **Alcance sin GC.** Pasá `out` a cualquier operación vectorial y la llamada no asigna; `vec2()`/`vec3()` sin `out` son para el código de setup, no por frame.
+- **`lerp` no limita `t`.** Es deliberado — el easing de cámara y las curvas con sobrepaso necesitan extrapolar. Limitálo vos para la caja `0..1`.
+- **`angleDelta` devuelve `(-π, π]`.** Una diferencia de exactamente π resuelve a `-π`; ahí ambas direcciones son igual de cortas.
+- **`normalize2`/`normalize3` de un vector nulo** devuelven `(0, 0)`/`(0, 0, 0)` — una velocidad detenida nunca puede producir `NaN`.
+- **No es una librería de álgebra lineal.** Sin matrices ni cuaterniones: este paquete cubre el trabajo 2D/2.5D que necesita el resto de la colección.

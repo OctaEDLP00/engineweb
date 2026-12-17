@@ -1,0 +1,244 @@
+---
+title: '@engineweb/input-manager'
+description: Acciones, mapas y contextos de entrada independientes del dispositivo para teclado, puntero y mandos.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Entrada independiente del dispositivo para juegos web — teclado, puntero y mandos Xbox / PlayStation / Switch — mapeada a acciones con nombre y **cero alojamientos en el bucle de sondeo**.
+
+Define `jump` una vez, asígnalo a `Space`, a un botón del mando y a un clic del puntero, y el código de juego no necesita saber qué dispositivo usa el jugador. Los detalles de los mandos (detección de familia, deadzones radiales, máscaras de flancos, hápticos) los gestiona el `GamepadManager` integrado.
+
+<Badge text="acciones, no dispositivos" variant="success" />
+<Badge text="teclado · puntero · mando" variant="note" />
+<Badge text="contextos apilables" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/input-manager"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Una acción, varios dispositivos" icon="rocket">
+    `isPressed('jump')` funciona tanto si el jugador usa `Space`, un botón del mando o un clic del puntero.
+  </Card>
+  <Card title="Contextos apilables" icon="list-format">
+    Apila un contexto de menú, vehículo o cinemática; las acciones que no define caen a las capas inferiores y al mapa base.
+  </Card>
+  <Card title="Rebinding y varios jugadores" icon="star">
+    `bind()` reemplaza los bindings de una acción, y cada binding de mando puede apuntar a un `Gamepad.index` nativo.
+  </Card>
+  <Card title="Detalles de mando incluidos" icon="random">
+    Deadzones radiales, deadzone de gatillos, máscaras de flancos, detección de familia, etiquetas y hápticos.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="input-manager" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Acciones">
+
+```typescript
+import { Button, InputManager, gamepadAxis, gamepadButton, keyboard, pointerButton } from '@engineweb/input-manager'
+
+const input = new InputManager({ gamepads: { deadzone: 0.2 } })
+
+input.bind('move-x', keyboard('KeyA', { scale: -1 }), keyboard('KeyD'), gamepadAxis('leftX'))
+input.bind('move-y', keyboard('KeyW', { scale: -1 }), keyboard('KeyS'), gamepadAxis('leftY'))
+input.bind('jump', keyboard('Space'), gamepadButton(Button.South))
+input.bind('shoot', pointerButton(0), gamepadButton(Button.RightTrigger))
+
+function frame(now: number): void {
+  input.update(now)
+
+  const move = input.getVector('move-x', 'move-y') // objeto reutilizado
+  player.move(move.x, move.y)
+
+  if (input.isJustPressed('jump')) player.jump()
+  if (input.isPressed('shoot')) player.shoot()
+
+  requestAnimationFrame(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Contextos">
+
+```typescript
+import { InputContext, keyboard } from '@engineweb/input-manager'
+
+const gameplay = new InputContext('gameplay')
+gameplay.bind('jump', keyboard('Space'))
+input.pushContext(gameplay)
+
+const menu = new InputContext('menu')
+menu.bind('jump', keyboard('Enter'))
+input.pushContext(menu) // Enter salta; las acciones no definidas caen a gameplay
+
+input.popContext() // vuelve a gameplay
+input.setContext(null) // solo el mapa base
+```
+
+  </TabItem>
+  <TabItem label="Rebinding">
+
+```typescript
+input.bind('jump', keyboard('KeyJ')) // reemplaza los bindings anteriores
+input.unbind('jump')
+input.clearBindings()
+```
+
+  </TabItem>
+  <TabItem label="Puntero">
+
+```typescript
+import { InputManager, pointerAxis, pointerButton } from '@engineweb/input-manager'
+
+const input = new InputManager({ target: window, pointerTarget: canvas })
+
+input.bind('aim-x', pointerAxis('x'))
+input.bind('aim-y', pointerAxis('y', { scale: -1 }))
+input.bind('fire', pointerButton(0))
+
+input.update()
+console.log(input.pointer.deltaX, input.pointer.deltaY, input.pointer.wheel)
+```
+
+  </TabItem>
+  <TabItem label="Mando">
+
+```typescript
+import { Button } from '@engineweb/input-manager'
+
+const pad = input.gamepads.get(0) // Gamepad.index nativo
+if (pad?.isJustPressed(Button.Start)) togglePause()
+
+// Hápticos
+await input.gamepads.rumble(0, { duration: 120, strongMagnitude: 0.8 })
+```
+
+  </TabItem>
+</Tabs>
+
+## Referencia de API
+
+### `new InputManager(options?)`
+
+| Opción           | Por defecto           | Descripción                                                          |
+| ---------------- | --------------------- | -------------------------------------------------------------------- |
+| `target`         | `globalThis`          | Event target para teclado, puntero y mandos. `null` desactiva listeners. |
+| `pointerTarget`  | `target`              | Elemento para normalizar coordenadas del puntero (normalmente un canvas). |
+| `autoAttach`     | `true`                | Adjunta listeners en el constructor si hay target.                   |
+| `preventDefault` | `false`               | Evita el comportamiento por defecto en keydown de teclas mapeadas.  |
+| `gamepads`       | `{}`                  | Instancia de `GamepadManager` o sus opciones.                        |
+| `keyboard`       | `new KeyboardState()` | Estado de teclado personalizado (tests).                             |
+| `pointer`        | `new PointerState()`  | Estado de puntero personalizado (tests).                             |
+
+### `InputManager`
+
+| Miembro | Descripción |
+| --- | --- |
+| `update(now?)` / `poll(now?)` | Muestrea mandos y confirma flancos de teclado/puntero. Llamar una vez por frame. |
+| `bind(action, ...bindings)` | Registra o reemplaza una acción en el mapa base. |
+| `unbind(action)` / `clearBindings()` | Elimina una o todas las acciones base. |
+| `isPressed(action)` | Si algún binding está pulsado. |
+| `isJustPressed(action)` | Si algún binding bajó desde el update anterior. |
+| `isJustReleased(action)` | Si algún binding subió desde el update anterior. |
+| `getAxis(action)` | Suma de bindings, limitada a `[-1, 1]`. |
+| `getVector(xAction, yAction, out?)` | Lee dos acciones; reutiliza `input.vector` por defecto. |
+| `pushContext(ctx)` / `popContext()` / `setContext(ctx)` | Gestionan la pila de contextos. |
+| `attach(target?)` / `detach()` | Gestionan listeners. |
+| `reset()` | Limpia teclado, puntero e historial de ejes. |
+| `gamepads` | `GamepadManager` subyacente. |
+| `keyboard` / `pointer` | Objetos de estado de bajo nivel. |
+| `baseMap` | `InputMap` base. |
+| `context` / `contextCount` / `activeContexts` | Acceso a la pila de contextos. |
+| `gamepadCount` / `isSupported` | Ayudantes de capacidades. |
+
+### Helpers de binding
+
+```typescript
+keyboard(code: CodeKeys, { scale? })
+pointerButton(button, { scale? })
+pointerAxis('x' | 'y', { scale? })
+gamepadButton(button, { pad?, scale? })
+gamepadAxis(axis, { pad?, scale?, deadzone? })
+```
+
+`code` es un `KeyboardEvent.code` de `CodeKeys` — la unión de todas las teclas de `KEYBOARD_MAP` (`'KeyA'`, `'ArrowLeft'`, `'Space'`, `'F5'`, `'NumpadAdd'`, …), así tu editor autocompleta las teclas válidas y los errores de tipeo fallan en compilación. `axis` es uno de `leftX`, `leftY`, `rightX`, `rightY`, `leftTrigger`, `rightTrigger`. `pad` es un `Gamepad.index` nativo; omítelo para usar el primer mando conectado.
+
+### `InputMap` / `InputContext`
+
+| Miembro | Descripción |
+| --- | --- |
+| `new InputMap(name?)` | Mapa independiente acción → bindings. |
+| `bind(action, ...bindings)` | Registra o reemplaza una acción. Acepta un array o bindings variádicos. |
+| `rebind(action, ...bindings)` | Alias de `bind`. |
+| `unbind(action)` / `clear()` | Elimina una o todas las acciones. |
+| `get(action)` / `has(action)` / `size` | Inspección. |
+| `forEach(cb)` / `forEachBinding(cb)` | Iteración sin asignar un array intermedio. |
+| `new InputContext(name, map?)` | Capa con nombre; `bind`, `unbind`, `has`. |
+
+### API de mando de bajo nivel
+
+`GamepadManager`, `PadState`, `Button`, `buttonMask`, `buttonLabel`, `detectFamily` y `deadzoneScale` se exportan sin cambios.
+
+#### `PadState`
+
+Preasignado y reutilizado entre frames. Trata los campos como de solo lectura.
+
+| Campo | Descripción |
+| --- | --- |
+| `index` / `id` | Identidad nativa del mando. |
+| `family` | `'xbox' \| 'playstation' \| 'nintendo' \| 'generic'`. |
+| `mapping` | `'standard'` o `'raw'`. |
+| `connected` / `timestamp` | Estado de conexión y último sondeo. |
+| `buttons` / `justPressed` / `justReleased` | Máscaras de botones. |
+| `leftX`, `leftY`, `rightX`, `rightY` | Sticks con deadzone en `[-1, 1]`. |
+| `leftTrigger`, `rightTrigger` | Gatillos con deadzone en `[0, 1]`. |
+| `dpadX`, `dpadY` | Ejes de cruceta: `-1`, `0` o `1`. |
+| `isPressed` / `isJustPressed` / `isJustReleased` / `buttonValue` | Consultas de botones. |
+
+#### `GamepadManager`
+
+| Miembro | Descripción |
+| --- | --- |
+| `poll(now?)` | Muestrea `navigator.getGamepads()` (o la fuente inyectada). |
+| `get(index)` / `getSlot(slot)` / `forEach(cb)` | Acceso a mandos conectados. |
+| `attach(target?)` / `detach()` | Listeners de hot-plug. |
+| `rumble(index, options)` / `stopRumble(index)` | Hápticos. |
+| `count` / `isSupported` | Ayudantes de capacidades. |
+
+### Utilidades
+
+```typescript
+detectFamily(id: string): GamepadFamily
+deadzoneScale(x: number, y: number, deadzone: number): number
+buttonLabel(button: Button, family: GamepadFamily): string
+keyLabel(code: string): string
+```
+
+`keyLabel` muestra en pantalla la etiqueta de una tecla (`keyLabel('KeyA')` → `'A'`, `keyLabel('ArrowLeft')` → `'←'`); los códigos desconocidos devuelven el código tal cual.
+
+## Notas
+
+<Aside type="caution" title="Las opciones de mando van bajo `gamepads`">
+  `new InputManager({ deadzone: 0.2 })` no es una opción de mando. Usa
+  `new InputManager({ gamepads: { deadzone: 0.2 } })`.
+</Aside>
+
+- **El mapeo estándar es necesario para gatillos analógicos.** En mandos `'raw'` los índices abstractos se aplican best-effort.
+- **Chrome exige interacción del usuario** antes de exponer mandos; sigue sondeando y aparecerá tras la primera pulsación.
+- **Objetos reutilizados.** `get()` / `getSlot()` devuelven el mismo `PadState`, y `getVector()` reutiliza `input.vector`. Copia los campos si necesitas histórico.
+- **Alcance zero-GC.** `update()` no aloja nada en estado estable; `navigator.getGamepads()` puede asignar un array pequeño por llamada en algunos navegadores.
+- **Los ejes del puntero no detectan flancos.** Usa `pointerButton()` para flancos; `pointerAxis()` es continuo.

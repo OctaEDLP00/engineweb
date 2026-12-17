@@ -1,0 +1,181 @@
+---
+title: '@engineweb/game-save'
+description: Saves versionados con migraciones de esquema paso a paso y un manager agnóstico de backend.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Saves de juego versionados — versionado de esquema, migraciones de datos paso a paso, codecs intercambiables y un manager de saves agnóstico de backend.
+
+Cada save se escribe dentro de un envelope que registra **qué versión de esquema lo produjo**. Cuando tu formato de save evoluciona, registrás una migración por paso de versión y las saves viejas se actualizan solas al cargar — la historia de todo archivo de save que sobrevivió a una actualización del juego.
+
+<Badge text="envelopes versionados" variant="success" />
+<Badge text="load nunca rechaza" variant="note" />
+<Badge text="cero dependencias" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/game-save"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Migraciones paso a paso" icon="rocket">
+    `migrations: { 1: data => …, 2: data => … }` claveadas por versión **origen**; la cadena corre en orden desde la versión guardada hasta la actual. Un paso que falta o lanza se reporta, nunca se adivina.
+  </Card>
+  <Card title="Saves futuras rechazadas" icon="shield">
+    Un save escrito por un esquema *más nuevo* devuelve `{ status: 'future' }` en vez de descartar campos en silencio al degradar — el archivo queda intacto.
+  </Card>
+  <Card title="Una save mala no tumba el menú" icon="warning">
+    `load` nunca rechaza: archivos corruptos, migraciones rotas y validación fallida vuelven como estados. `save` *sí* rechaza — una escritura ocurre o no ocurre.
+  </Card>
+  <Card title="Backend estructural" icon="puzzle">
+    Cualquier `{ get, set, delete }` sirve — un namespace de `browser-storage` encaja directo, sin dependencia entre los paquetes.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="game-save" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Guardar y migrar">
+
+```typescript
+import { SaveManager } from '@engineweb/game-save'
+
+interface GameSave {
+  level: number
+  hp: number
+  difficulty: string
+}
+
+// v1: { level, hp } → v2 agregó difficulty
+const saves = new SaveManager<GameSave>({
+  backend: storage.namespace('saves'), // cualquier { get, set, delete }
+  version: 2,
+  migrations: {
+    1: data => ({ ...(data as { level: number; hp: number }), difficulty: 'normal' }),
+  },
+  validate: data => typeof (data as GameSave).level === 'number',
+})
+
+await saves.save('slot-1', { level: 3, hp: 12, difficulty: 'normal' })
+
+const result = await saves.load('slot-1')
+switch (result.status) {
+  case 'ok':
+    resume(result.data)
+    // Persistí el esquema actualizado una vez, así la próxima carga salta la cadena.
+    if (result.migrated) await saves.save('slot-1', result.data)
+    break
+  case 'missing':
+    showNewGamePrompt()
+    break
+  case 'future':
+    promptToUpdateTheGame()
+    break
+  case 'error':
+    reportCorruptSave(result.error)
+    break
+}
+```
+
+  </TabItem>
+  <TabItem label="Menú de slots">
+
+```typescript
+for (const key of await saves.list()) {
+  const info = await saves.info(key) // { version, savedAt } — sin migrar
+  if (info) console.log(`${key}: esquema v${info.version}, guardada ${new Date(info.savedAt)}`)
+}
+```
+
+  </TabItem>
+  <TabItem label="Backends JSON">
+
+```typescript
+const saves = new SaveManager<GameSave>({ backend: localStorageBackend, version: 1, codec: 'json' })
+// el valor guardado es un string; los backends structured-clone usan el 'clone' por defecto
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Una carga fallida nunca reescribe el archivo">
+  Las migraciones corren sobre una copia; si un paso lanza o `validate` rechaza, los bytes guardados
+  quedan intactos — el jugador puede actualizar el juego y reintentar en vez de perder todo.
+</Aside>
+
+## Referencia de la API
+
+### `new SaveManager<D>(options)`
+
+| Opción       | Descripción                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `backend`    | `{ get, set, delete, has?, keys? }` — estructuralmente, cualquier backend o namespace de `browser-storage`.     |
+| `version`    | Versión de esquema actual de este build. Entero positivo desde 1.                                               |
+| `migrations` | `Record<number, (data) => data>` claveada por versión **origen**; las claves deben estar en `[1, version)`.     |
+| `codec`      | `'clone'` (predeterminado), `'json'` o `{ encode, decode }`.                                                    |
+| `validate`   | `(data) => boolean` ejecutado al guardar y al cargar *después* de las migraciones.                              |
+| `now`        | Fuente de tiempo en milisegundos. Predeterminado `Date.now`.                                                    |
+
+Lanza `TypeError`/`RangeError` en construcción por opciones malformadas; `save` rechaza por claves inválidas, validación fallida, reloj no finito o errores de codec/backend.
+
+### Métodos
+
+| Método                 | Descripción                                                                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `save(key, data)`      | Escribe el envelope de la versión actual. **Rechaza** en cualquier fallo — nunca aplica a medias.                                                                             |
+| `load(key)`            | Lee + migra. **Nunca rechaza** — ver `LoadResult` abajo.                                                                                                                     |
+| `info(key)`            | `{ version, savedAt }` sin cargar ni migrar; `null` si falta o es ilegible.                                                                                                  |
+| `exists(key)`          | Si existe una save (usa `has()` si el backend lo tiene).                                                                                                                    |
+| `delete(key)`          | Elimina una save; resuelve si alguna entrada fue realmente borrada.                                                                                                         |
+| `list()`               | Todas las claves del backend — requiere `keys()`; usá un backend namespaced para que claves ajenas nunca aparezcan.                                                          |
+| `version`              | La versión de esquema que escribe este build.                                                                                                                               |
+
+### `LoadResult<D>`
+
+```typescript
+type LoadResult<D> =
+  | { status: 'missing' } // no hay save bajo esta clave
+  | { status: 'ok'; data: D; version: number; fromVersion: number; savedAt: number; migrated: boolean }
+  | { status: 'future'; version: number; savedAt: number } // escrito por un esquema más nuevo
+  | { status: 'error'; error: Error; version?: number } // corrupta, migración rota, validación fallida
+```
+
+### Envelope y backend
+
+```typescript
+interface SaveEnvelope<D> {
+  version: number // versión de esquema con la que se escribió el payload
+  savedAt: number // Date.now() por defecto
+  data: D
+}
+
+interface SaveBackend {
+  get(key: string): Promise<unknown | undefined>
+  set(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<boolean>
+  has?(key: string): Promise<boolean> // opcional — exists() cae a get()
+  keys?(): Promise<Array<string>> // opcional — requerido por list()
+}
+```
+
+## Notas
+
+- **¿Por qué envelopes versionados?** Los formatos de save se pudren: campos que se agregan, renombran y reestructuran. Sin una versión registrada queda la adivinanza — o peor, `try/catch` sobre el acceso a campos para siempre. El envelope hace explícito el esquema y testeable la ruta de actualización.
+- **Las migraciones se clavean por la versión que aceptan**, y la cadena para exactamente en la versión actual. Claves fuera de `[1, version)` se rechazan en construcción: un typo falla al arrancar, no en la save de tres horas de un jugador.
+- **Una carga fallida nunca reescribe el archivo.** Las migraciones corren sobre una copia; si un paso lanza o `validate` rechaza, los bytes guardados quedan intactos.
+- **Rechazar saves futuros corta en ambos sentidos.** Una save v3 en un build v2 devuelve `status: 'future'` en vez de cargar datos parciales — el archivo queda intacto para cuando el jugador actualice.
+- **Reescribir después de migrar** (`if (result.migrated) await save(...)`) es una línea y vale la pena: la próxima carga arranca desde la versión actual y salta la cadena.
+- **`validate` no es un sistema de tipos.** Es una red de sanidad en runtime para los campos que te importan (números en rango, claves requeridas); TypeScript igual chequea tu código en compilación.
+- **Backend estructural, sin dependencia.** `game-save` no importa nada: el namespace de `browser-storage` satisface `SaveBackend` directamente, y también cualquier wrapper artesanal (un `Map`, `localStorage`, un proxy de worker).
+- **`list()` ve todo el backend.** Pasá un namespace (`storage.namespace('saves')`) o un store dedicado, o claves ajenas aparecerán en tu menú de carga.

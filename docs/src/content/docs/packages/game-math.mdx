@@ -1,0 +1,175 @@
+---
+title: '@engineweb/game-math'
+description: Zero-GC vectors, interpolation, easing curves and angle helpers for games.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Math utilities for games — zero-GC `Vec2`/`Vec3` operations, scalar interpolation, angle helpers, easing curves and spline sampling.
+
+Every hot-path operation writes into a caller-provided `out` object, so a frame loop allocates nothing. Nothing here depends on another workspace package.
+
+<Badge text="zero-GC vectors" variant="success" />
+<Badge text="frame-rate independent" variant="note" />
+<Badge text="easing + splines" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/game-math"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="Scalar helpers" icon="rocket">
+    `clamp`, `lerp`, `inverseLerp`, `remap`, `damp` (frame-rate independent), `smoothstep`, `moveTowards`, `wrap`, `approxEqual`.
+  </Card>
+  <Card title="Vectors without GC" icon="puzzle">
+    `Vec2` and `Vec3` ops each take an optional `out` target — pass one and the loop never allocates.
+  </Card>
+  <Card title="Angles that take the short way" icon="rotate-counter-clockwise">
+    `angleDelta`, `lerpAngle` and `moveTowardsAngle` all work on the shortest arc, seam included.
+  </Card>
+  <Card title="Curves for everything" icon="graph">
+    Penner-style `ease.*` curves, cubic Béziers, Catmull-Rom splines and polyline sampling for camera rails.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="game-math" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="Scalars">
+
+```typescript
+import { clamp, damp, lerp } from '@engineweb/game-math'
+
+const health = clamp(damage, 0, 100)
+const alpha = lerp(0, 1, progress)
+
+// Frame-rate independent smoothing — safe at any dt
+camera.x = damp(camera.x, target.x, 8, dt)
+```
+
+  </TabItem>
+  <TabItem label="Vectors (zero-GC)">
+
+```typescript
+import { normalize2, vec2 } from '@engineweb/game-math'
+
+const scratch = vec2()
+const velocity = normalize2({ x: 3, y: 4 }, scratch) // (0.6, 0.8)
+// `scratch` is reused every frame: no allocation in the loop
+```
+
+  </TabItem>
+  <TabItem label="Angles">
+
+```typescript
+import { angleDelta, moveTowardsAngle, toRadians } from '@engineweb/game-math'
+
+const heading = toRadians(90)
+const turn = angleDelta(heading, targetHeading) // shortest signed difference
+const next = moveTowardsAngle(heading, targetHeading, turnSpeed * dt)
+```
+
+  </TabItem>
+  <TabItem label="Easing and curves">
+
+```typescript
+import { applyEase, ease, samplePolyline } from '@engineweb/game-math'
+
+const offset = lerp(0, 40, applyEase('easeOutBack', t))
+
+const rail = [0, 0, 100, 0, 100, 100]
+const camera = samplePolyline(rail, 3, 0.25) // { x: 50, y: 0 }
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="`damp` instead of `lerp` for camera work">
+  Interpolating by a fixed `t` per frame makes motion frame-rate dependent. `damp(current, target,
+  lambda, dt)` takes the delta time and converges at the same speed on 60 Hz and 144 Hz displays.
+</Aside>
+
+## API reference
+
+### Scalar
+
+| Function                                     | Description                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `clamp(value, min, max)`                     | Clamp into `[min, max]`. Throws `RangeError` when `min > max`.                                 |
+| `lerp(a, b, t)`                              | Linear interpolation; `t` is not clamped (it extrapolates).                                    |
+| `inverseLerp(a, b, value)`                   | Where `value` sits between `a` and `b`, as `0..1`. `0` when `a === b`.                         |
+| `remap(value, inMin, inMax, outMin, outMax)` | Map a range onto another range.                                                                |
+| `damp(current, target, lambda, dt)`          | Frame-rate independent exponential smoothing.                                                  |
+| `smoothstep(e0, e1, v)` / `smootherstep(…)`  | Hermite (quintic) interpolation, clamped to `[0, 1]`.                                          |
+| `moveTowards(current, target, maxDelta)`     | Step toward a value without overshooting.                                                      |
+| `wrap(value, min, max)`                      | Wrap into `[min, max)` (toroidal worlds).                                                      |
+| `approxEqual(a, b, epsilon?)`                | Float comparison within an absolute epsilon.                                                   |
+
+### `Vec2` / `Vec3`
+
+Every operation takes an optional trailing `out` parameter; without it a fresh object is returned.
+
+```typescript
+add2(a, b, out?) sub2(a, b, out?) scale2(a, scalar, out?) mul2(a, b, out?)
+dot2(a, b) cross2(a, b) length2(a) lengthSq2(a) distance2(a, b) distanceSq2(a, b)
+normalize2(a, out?) negate2(a, out?) lerp2(a, b, t, out?) rotate2(a, radians, out?)
+perp2(a, out?) angle2(a) fromAngle2(radians, out?) setLength2(a, length, out?)
+limit2(a, max, out?) vec2(x?, y?, out?)
+```
+
+```typescript
+vec3(x?, y?, z?, out?) add3 sub3 scale3 dot3 cross3 length3 lengthSq3
+distance3 distanceSq3 normalize3 lerp3
+```
+
+### Angles
+
+| Function                                    | Description                                                  |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| `toRadians(deg)` / `toDegrees(rad)`         | Degree conversion.                                           |
+| `normalizeAngle(rad)`                       | Into `[0, 2π)`.                                              |
+| `angleDelta(from, to)`                      | Shortest signed difference in `(-π, π]`.                     |
+| `lerpAngle(from, to, t)`                    | Interpolate along the shortest arc.                          |
+| `moveTowardsAngle(rad, target, maxDelta)`   | Rotate toward a target without overshooting.                 |
+| `angleToVector(rad)`                        | Unit `(x, y)` at that direction.                             |
+
+### Easing
+
+```typescript
+ease.linear
+ease.easeInQuad / easeOutQuad / easeInOutQuad
+ease.easeInCubic / easeOutCubic / easeInOutCubic
+ease.easeInSine / easeOutSine / easeInOutSine
+ease.easeInExpo / easeOutExpo
+ease.easeOutBack
+applyEase(name: EaseName, t: number): number
+```
+
+### Curves
+
+| Function                                            | Description                                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| `cubicBezier(p0, p1, p2, p3, t)`                    | Scalar cubic Bézier.                                                 |
+| `cubicBezierPoint(p0, p1, p2, p3, t, out?)`         | 2D cubic Bézier path.                                                |
+| `catmullRom(p0, p1, p2, p3, t)`                     | Spline that passes exactly through `p1`/`p2`.                       |
+| `catmullRomPoint(p0, p1, p2, p3, t, out?)`          | 2D version.                                                         |
+| `samplePolyline(points, count, t, out?)`            | Walk a flat `[x, y, …]` polyline; `t` clamps to `[0, 1]`.           |
+
+## Notes
+
+- **Zero-GC scope.** Pass `out` to any vector op and the call allocates; `vec2()`/`vec3()` without `out` are for setup code, not per-frame code.
+- **`lerp` does not clamp `t`.** Deliberate — camera easing and overshoot curves need extrapolation. Clamp yourself for the `0..1` box.
+- **`angleDelta` returns `(-π, π]`.** Exactly-π differences resolve to `-π`; both directions are equally short there.
+- **`normalize2`/`normalize3` of a zero vector** return `(0, 0)`/`(0, 0, 0)` — a stopped velocity can never produce `NaN`.
+- **Not a linear-algebra library.** No matrices or quaternions: this package covers the 2D/2.5D game work the rest of the collection needs.

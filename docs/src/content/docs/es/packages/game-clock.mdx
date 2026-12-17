@@ -1,0 +1,168 @@
+---
+title: '@engineweb/game-clock'
+description: Relojes con delta limitado, tiempo de simulación escalable y un pool de timers de capacidad fija.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Relojes de delta-time para juegos en el navegador — ticks limitados, tiempo de simulación escalable, pausa/reanudación y un pool de timers de capacidad fija para callbacks únicos y repetidos.
+
+Todo está preasignado: pasar frame y disparar timers no asigna memoria, y una pestaña en segundo plano nunca puede teleportar tu simulación.
+
+<Badge text="ticks limitados" variant="success" />
+<Badge text="time scale + pausa" variant="note" />
+<Badge text="timers sin GC" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/game-clock"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Ticks limitados" icon="rocket">
+    `tick(now)` devuelve el delta escalado en segundos, limitado por `maxDelta` — una pestaña de 30 s aporta 0.1 s, no 30 s.
+  </Card>
+  <Card title="Escala de tiempo" icon="fast-forward">
+    Cámara lenta, hit-stop y aceleración con `timeScale`; `0` congela el tiempo de simulación mientras el real sigue corriendo.
+  </Card>
+  <Card title="Pausa que deja correr la UI" icon="pause">
+    `pause()` solo detiene el tiempo de simulación; `unscaledTime` y los timers `{ unscaled: true }` siguen contando.
+  </Card>
+  <Card title="Timers sin GC" icon="list-format">
+    Un pool preasignado con handles con generación — un handle viejo nunca puede disparar un slot reciclado.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="game-clock" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Bucle de juego">
+
+```typescript
+import { GameClock } from '@engineweb/game-clock'
+
+const clock = new GameClock({ maxDelta: 0.1 })
+
+function frame(now: number) {
+  const dt = clock.tick(now) // escalado y limitado
+  update(dt)
+  requestAnimationFrame(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Pausa + cámara lenta">
+
+```typescript
+clock.timeScale = 0.25 // cámara lenta
+clock.pause() // simulación congelada…
+clock.tick(performance.now()) // …devuelve 0
+clock.unscaledTime // …pero sigue contando
+
+clock.resume()
+```
+
+  </TabItem>
+  <TabItem label="Timers">
+
+```typescript
+import { Timers } from '@engineweb/game-clock'
+
+const timers = new Timers()
+
+timers.after(2, () => showTip('¡Recolectá los orbes!'))
+const shield = timers.every(0.5, () => regenShield())
+timers.cancel(shield)
+
+// Los timers de UI siguen contando con la simulación frenada
+timers.every(1, () => updateClockLabel(), { unscaled: true })
+
+function frame(dt: number, realDt: number) {
+  timers.update(dt, realDt)
+}
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Dimensioná el pool para el peor caso">
+  `after`/`every` lanzan `RangeError` cuando el pool está lleno en vez de descartar timers en
+  silencio. La capacidad predeterminada es `64`.
+</Aside>
+
+## Referencia de la API
+
+### `new GameClock(options?)`
+
+| Opción      | Descripción                                                                             |
+| ----------- | --------------------------------------------------------------------------------------- |
+| `maxDelta`  | Tope del delta crudo de un tick, en segundos. Debe ser `> 0`. Predeterminado `0.1`.     |
+| `timeScale` | Escala de tiempo inicial. Finita y `>= 0`. Predeterminado `1`.                          |
+| `now`       | Fuente de tiempo en milisegundos. Predeterminado `performance.now()` (o `Date.now()`).  |
+
+### Propiedades
+
+| Propiedad        | Descripción                                                                    |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `time`           | Tiempo de **simulación** acumulado en segundos (escalado, excluye pausa).      |
+| `unscaledTime`   | Tiempo real acumulado — ignora pausa y escala.                                 |
+| `delta`          | Delta escalado devuelto por el último `tick()`.                                |
+| `unscaledDelta`  | Delta crudo del último `tick()`.                                               |
+| `timeScale`      | Get/set de la escala de tiempo (`0` congelado, `2` doble velocidad).           |
+| `paused`         | Si el reloj está en pausa.                                                     |
+| `frame`          | Cantidad de `tick()` ejecutados.                                               |
+| `maxDelta`       | El tope configurado, en segundos.                                             |
+
+### Métodos
+
+| Método                              | Descripción                                                                                           |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `tick(now?)`                        | Avanza y devuelve el delta escalado en segundos. El primer llamado devuelve `0` y fija el origen.     |
+| `pause()` / `resume()`              | Congela/restaura el tiempo de simulación. Idempotentes.                                               |
+| `togglePause()`                     | Invierte el estado de pausa y lo devuelve.                                                            |
+| `reset(now?)`                       | Pone a cero totales, deltas y contador de frames, reiniciando el origen. Conserva `timeScale` y pausa.|
+
+### `new Timers(capacity?)`
+
+| Método                                | Descripción                                                                                        |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `after(delay, callback, options?)`    | Se ejecuta una vez tras `delay` segundos (`0` en el siguiente update). Lanza si el pool está lleno.|
+| `every(interval, callback, options?)` | Se ejecuta cada `interval` segundos hasta cancelarlo. `interval` debe ser `> 0`.                  |
+| `cancel(handle)`                      | Cancela un timer vivo; devuelve `false` para handles viejos.                                       |
+| `has(handle)`                         | Si el handle apunta a un timer vivo.                                                              |
+| `update(delta, unscaledDelta?)`       | Avanza y dispara los timers vencidos; devuelve cuántos se dispararon.                             |
+| `clear()`                             | Suelta todos los timers y reinicia los acumuladores.                                               |
+| `capacity` / `size`                   | Tamaño del pool y timers programados.                                                             |
+
+```typescript
+interface ClockOptions {
+  maxDelta?: number
+  timeScale?: number
+  now?: () => number
+}
+
+interface TimerOptions {
+  unscaled?: boolean
+}
+
+type TimerHandle = number
+```
+
+## Notas
+
+- **El clamp no es opcional.** `maxDelta` es `0.1` s por defecto: una pestaña larga aporta 0.1 s, no 30 s.
+- **Tiempo hacia atrás devuelve `0`.** Un tick con timestamp retroceso produce delta cero en vez de rebobinar la simulación.
+- **Pausa ≠ sin escalar.** La pausa congela `time` pero no `unscaledTime`; usá timers `{ unscaled: true }` cuando la UI deba seguir contando.
+- **Seguridad de handles.** Los handles codifican un contador de generación, así que el handle de un timer cancelado jamás dispara un slot reciclado.
+- **Los beats perdidos se saltean.** Los timers repetidos se reprograman al próximo límite futuro; una pausa larga nunca acumula ráfagas de callbacks.
+- **Alcance sin GC.** `tick()`, `update()`, `after()` y `every()` no asignan memoria después de la construcción.

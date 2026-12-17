@@ -1,0 +1,146 @@
+---
+title: '@engineweb/haptics'
+description: Patrones de vibración y rumble de gamepad para juegos en el navegador.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Vibración y respuesta háptica para juegos en el navegador — patrones de `navigator.vibrate` en móvil más actuadores de gamepad con **dual-rumble**.
+
+El paquete es totalmente independiente: no importa `input-manager` ni ningún otro paquete del workspace. Ambos backends son opcionales, así que el mismo código funciona en navegadores de escritorio, móvil, SSR y Node sin lanzar errores.
+
+<Badge text="vibración móvil" variant="success" />
+<Badge text="rumble de gamepad" variant="note" />
+<Badge text="seguro en SSR" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/haptics"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Patrones, no adivinanzas" icon="rocket">
+    Pasa una duración o una secuencia `[on, off, on, off, …]`. Los valores se validan como finitos y no negativos.
+  </Card>
+  <Card title="Dual-rumble" icon="star">
+    `playEffect('dual-rumble', …)` con intensidades independientes para los motores fuerte y débil, limitadas a `[0, 1]`.
+  </Card>
+  <Card title="Ayudas de parada" icon="list-format">
+    `cancel()` detiene la vibración móvil; `stopRumble(pad)` reinicia un actuador que lo soporte.
+  </Card>
+  <Card title="Diseñado para testear" icon="random">
+    Inyecta un `navigator` falso o una función `vibrate` propia — sin DOM en las pruebas unitarias.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="haptics" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Vibración móvil">
+
+```typescript
+import { Haptics } from '@engineweb/haptics'
+
+const haptics = new Haptics()
+
+if (haptics.isVibrationSupported) {
+  // corta-corta-larga
+  haptics.vibrate([40, 30, 40, 30, 120])
+
+  // detener antes de tiempo
+  haptics.cancel()
+}
+```
+
+  </TabItem>
+  <TabItem label="Rumble de gamepad">
+
+```typescript
+const pads = navigator.getGamepads()
+const pad = pads.find((candidate): candidate is Gamepad => candidate !== null)
+
+if (pad && haptics.isGamepadHapticsSupported(pad)) {
+  await haptics.rumble(pad, {
+    duration: 180,
+    strongMagnitude: 0.8,
+    weakMagnitude: 0.4,
+  })
+
+  await haptics.stopRumble(pad)
+}
+```
+
+  </TabItem>
+  <TabItem label="Bucle de juego">
+
+```typescript
+function onPlayerHit(pad: Gamepad | null) {
+  // Fire-and-forget: no hagas await dentro del callback del frame.
+  haptics.vibrate(60)
+  if (pad) void haptics.rumble(pad, { duration: 120, weakMagnitude: 0.5 })
+}
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Requiere gesto del usuario">
+  Los navegadores suelen ignorar la vibración y rechazar los efectos de gamepad hasta que el jugador
+  interactúa con la página. Solicita la háptica desde un clic, toque o tecla, y maneja siempre el `false`.
+</Aside>
+
+## Referencia de la API
+
+### `new Haptics(options?)`
+
+| Opción      | Descripción                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------- |
+| `navigator` | Objeto tipo Navigator usado para leer `vibrate`. Por defecto `globalThis.navigator` si existe.        |
+| `vibrate`   | Implementación explícita `(pattern) => boolean`. Tiene prioridad sobre `navigator.vibrate`.          |
+
+### Propiedades
+
+| Propiedad              | Descripción                                                              |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `isVibrationSupported` | `true` cuando se resolvió un backend de vibración al construir la clase. |
+
+### Métodos
+
+| Método                                    | Descripción                                                                                                          |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `vibrate(pattern): boolean`               | Reproduce una duración o patrón. Lanza `TypeError`/`RangeError` con valores mal formados; `false` si no hay soporte. |
+| `cancel(): boolean`                       | Llama a `vibrate(0)` para detener una vibración activa.                                                              |
+| `isGamepadHapticsSupported(pad): boolean` | Indica si el pad expone `vibrationActuator.playEffect`.                                                              |
+| `rumble(pad, options): Promise<boolean>`  | Reproduce un efecto `dual-rumble`. Lanza `RangeError` si `duration` no es positiva; resuelve `false` al rechazo.     |
+| `stopRumble(pad): Promise<boolean>`       | Llama a `vibrationActuator.reset()`. Resuelve `false` si falta o falla.                                              |
+
+```typescript
+interface HapticsOptions {
+  navigator?: Navigator
+  vibrate?: (pattern: number | Array<number>) => boolean
+}
+
+interface RumbleOptions {
+  duration: number
+  startDelay?: number
+  strongMagnitude?: number
+  weakMagnitude?: number
+}
+```
+
+## Notas del navegador
+
+- `navigator.vibrate` no existe en Safari iOS ni en la mayoría de navegadores de escritorio — comprueba `isVibrationSupported`.
+- `dual-rumble` es el efecto de gamepad más implementado; los pads sin actuador devuelven `false`.
+- Las intensidades valen `1` por defecto y se limitan a `[0, 1]`; un `startDelay` negativo se trata como `0`.
+- `rumble()` resuelve `true` cuando el efecto se acepta, no cuando el hardware termina de reproducirlo.

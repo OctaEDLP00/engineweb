@@ -1,0 +1,156 @@
+---
+title: '@engineweb/collision-query'
+description: Tests de narrow-phase sin asignaciones más un mundo de broad-phase sobre typed-spatial-hash.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Consultas de colisión con propósito general para juegos — tests de narrow-phase sobre primitivas crudas (puntos, círculos, AABBs, raycasts) más un `CollisionWorld` de broad-phase.
+
+La única estructura de partición es [`typed-spatial-hash`](/es/packages/typed-spatial-hash): `CollisionWorld` agrega almacenamiento de formas, una expansión de broad-phase probadamente segura y filtrado narrow-phase exacto encima — sin segunda grilla, sin índice espacial duplicado.
+
+<Badge text="consultas sin GC" variant="success" />
+<Badge text="broad phase probable" variant="note" />
+<Badge text="raycasts" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/collision-query"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Narrow phase sobre primitivas" icon="rocket">
+    `pointInCircle`, `pointInAabb`, `circlesOverlap`, `aabbOverlap`, `circleAabbOverlap` (exacto en esquinas), `closestPointOnAabb` y raycasts de segmento — sin objetos de forma, sin asignaciones.
+  </Card>
+  <Card title="`CollisionWorld`" icon="resize">
+    Registrá entidades como puntos, círculos o AABBs, movelas con `translate` y consultá: `queryPoint`, `queryCircle`, `queryAabb` y `forEachOverlap` para todos los pares.
+  </Card>
+  <Card title="Broad phase probable" icon="shield">
+    Cada consulta ensancha el radio por `queryCircumradius + maxEntityCircumradius` — que contiene provablemente a toda forma que pueda tocar — y confirma los candidatos exactamente.
+  </Card>
+  <Card title="Fidelidad float64" icon="puzzle">
+    Tus coordenadas se guardan tal cual; solo los centros internos del hash usan float32, compensados con un pequeño slack de broad-phase.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="collision-query" />
+
+<Aside type="note" title="Depende de typed-spatial-hash">
+  Este es el primer paquete con una dependencia intra-workspace: importa
+  [`@engineweb/typed-spatial-hash`](/es/packages/typed-spatial-hash) directamente, como se acordó
+  al introducir el requisito de broad-phase.
+</Aside>
+
+## Uso
+
+<Tabs>
+  <TabItem label="Consultas al mundo">
+
+```typescript
+import { CollisionWorld } from '@engineweb/collision-query'
+
+const world = new CollisionWorld({ cellSize: 32, capacity: 512 })
+
+world.setCircle(playerId, playerX, playerY, 12)
+world.setAabb(wallId, 0, 0, 64, 8)
+world.setPoint(pickupId, 40, 12)
+
+// ¿A quién toca el jugador ahora mismo?
+const hits = world.queryCircle(playerX, playerY, 12)
+for (let i = 0; i < hits.count; i++) touch(hits.ids[i])
+
+// Cada par superpuesto del mundo, una sola vez
+world.forEachOverlap((a, b) => resolvePair(a, b))
+
+// Mover cosas
+world.translate(playerId, vx * dt, vy * dt)
+world.remove(pickupId)
+```
+
+  </TabItem>
+  <TabItem label="Narrow phase independiente">
+
+```typescript
+import { circleAabbOverlap, raycastAabb } from '@engineweb/collision-query'
+
+// Hitscan contra una pared
+const t = raycastAabb(gunX, gunY, dirX, dirY, wall.minX, wall.minY, wall.maxX, wall.maxY, maxRange)
+if (t >= 0) spawnImpact(gunX + dirX * t, gunY + dirY * t)
+
+// Test exacto de esquina para un proyectil cerca de una caja
+circleAabbOverlap(bulletX, bulletY, bulletRadius, crate.minX, crate.minY, crate.maxX, crate.maxY)
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Los resultados de consulta se prestan">
+  Las consultas devuelven el `QueryResult` reutilizado del hash espacial con los candidatos no
+  coincidentes compactados in place — válido solo hasta la siguiente consulta, exactamente como
+  `typed-spatial-hash`. Copiá `ids` si necesitás conservarlo.
+</Aside>
+
+## Referencia de la API
+
+### `new CollisionWorld(options)`
+
+| Opción     | Descripción                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `cellSize` | Borde de celda uniforme en unidades del mundo. Debe ser `> 0`. Elegí roughly el diámetro de una entidad típica. |
+| `capacity` | Cantidad máxima de entidades, entero positivo. Los ids deben cumplir `0 <= id < capacity`.       |
+
+### Entidades
+
+| Método                                    | Descripción                                                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `setPoint(id, x, y)`                      | Registra (o reemplaza) un punto.                                                           |
+| `setCircle(id, x, y, radius)`             | Registra (o reemplaza) un círculo. `radius >= 0`.                                           |
+| `setAabb(id, minX, minY, maxX, maxY)`     | Registra (o reemplaza) un AABB. Requiere `minX <= maxX`, `minY <= maxY`.                    |
+| `translate(id, dx, dy)`                   | Corre una entidad manteniendo tamaño y tipo. Lanza para ids desconocidos.                  |
+| `remove(id)` / `has(id)` / `clear()`      | Ciclo de vida. `remove` es no-op para ids faltantes; `has`/`remove` lanzan fuera de rango.  |
+| `getBounds(id, out?)`                     | Copia los bounds de la entidad; sin `out` devuelve un objeto scratch compartido.           |
+| `size` / `capacity`                       | Entidades vivas y espacio de ids.                                                           |
+
+### Consultas
+
+Las tres consultas devuelven el `QueryResult` **reutilizado** (`{ ids: Uint32Array, count: number }`) con los candidatos no coincidentes ya compactados.
+
+| Método                              | Descripción                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| `queryPoint(x, y)`                  | Entidades que contienen al punto.                                                 |
+| `queryCircle(x, y, radius)`         | Entidades que se superponen o tocan el círculo.                                  |
+| `queryAabb(minX, minY, maxX, maxY)` | Entidades que se superponen o tocan el AABB.                                     |
+| `forEachOverlap(callback)`          | Cada par superpuesto exactamente una vez, con `a < b`. Devuelve la cantidad de pares. No llames a métodos de consulta desde el callback. |
+| `overlaps(idA, idB)`                | Test narrow-phase exacto entre dos entidades almacenadas.                        |
+
+### Funciones de narrow phase
+
+```typescript
+pointInCircle(px, py, cx, cy, radius)
+pointInAabb(px, py, minX, minY, maxX, maxY)
+circlesOverlap(x1, y1, r1, x2, y2, r2)
+aabbOverlap(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2)
+circleAabbOverlap(cx, cy, radius, minX, minY, maxX, maxY)
+closestPointOnAabb(px, py, minX, minY, maxX, maxY, out?) // helper de empuje
+raycastAabb(ox, oy, dx, dy, minX, minY, maxX, maxY, maxDistance?) // t o -1
+raycastCircle(ox, oy, dx, dy, cx, cy, radius, maxDistance?) // t o -1
+```
+
+Todos los tests de superposición tratan **el toque como superposición** (`<=`). Los raycasts devuelven el menor `t >= 0` a lo largo de `origin + direction * t`; un origen ya dentro devuelve `0`, un fallo devuelve `-1`. Normalizá la dirección si querés que `t` sea una distancia.
+
+## Notas
+
+- **¿Por qué no otra grilla?** `typed-spatial-hash` ya provee un hash uniforme sin GC con consultas por radio deduplicadas. Este paquete almacena formas, ensancha consultas con seguridad y filtra candidatos — nunca reimplementa partición.
+- **La seguridad del broad phase es probada, no heurística.** Cualquier forma que superponga la consulta tiene su centro dentro de `queryCircumradius + entityCircumradius` del centro de la consulta. Las consultas usan exactamente ese radio — así que nunca se pierden candidatos, solo se filtran.
+- **`forEachOverlap` recorre ids ascendentes** y saltea `other <= id`, así cada par se reporta una vez con `a < b`. Su consulta por entidad reutiliza el único buffer del hash — no anides consultas al mundo dentro del callback.
+- **Los resultados se prestan.** `ids` pertenece al mundo hasta la próxima consulta; copialo (`ids.slice(0, count)`) si lo necesitás después.
+- **Alcance sin GC.** `set*`, `translate`, `remove` y todas las consultas no asignan memoria después de la construcción; `getBounds` asigna solo cuando omitís `out`.
+- **Los círculos se guardan como bounds.** Centro y radio se derivan de la caja, lo que puede diferir en un ulp de los valores que pasaste — irrelevante para decisiones de superposición, pero no uses `getBounds` para leer parámetros exactos del círculo.

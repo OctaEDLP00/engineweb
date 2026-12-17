@@ -1,0 +1,41 @@
+{
+  "name": "@engineweb/browser-storage",
+  "version": "0.0.1",
+  "description": "Persistence for browser games: IndexedDB key/value storage, Cache API assets and an in-memory backend for tests and SSR",
+  "keywords": [
+    "storage",
+    "indexeddb",
+    "cache-api",
+    "persistence",
+    "saves",
+    "settings",
+    "assets",
+    "offline",
+    "ssr"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md", "CHANGELOG.md", "LICENSE"],
+  "scripts": {
+    "build": "tsdown index.ts --format esm --dts --clean --no-fixed-extension",
+    "test": "vitest run --passWithNoTests",
+    "coverage": "vitest run --coverage --passWithNoTests"
+  },
+  "license": "MIT",
+  "repository": {
+    "directory": "packages/browser-storage",
+    "type": "git",
+    "url": "https://github.com/OctaEDLP00/engineweb.git"
+  },
+  "bugs": "https://github.com/OctaEDLP00/engineweb/issues",
+  "homepage": "https://github.com/OctaEDLP00/engineweb#readme"
+}

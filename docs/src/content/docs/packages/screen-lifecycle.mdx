@@ -1,0 +1,175 @@
+---
+title: '@engineweb/screen-lifecycle'
+description: Pause and resume games on visibility, focus and page lifecycle events.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Pause and resume browser games when the tab is hidden, the window loses focus, or the page is frozen or discarded.
+
+Browsers throttle hidden tabs: `requestAnimationFrame` stops, timers are clamped, and a backgrounded page can be frozen or unloaded without warning. This package turns those raw events into one edge-triggered pause state, so audio, simulations and saves happen at the right moment.
+
+<Badge text="edge-triggered" variant="success" />
+<Badge text="Page Visibility + Lifecycle" variant="note" />
+<Badge text="SSR safe" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/screen-lifecycle"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="One boolean" icon="toggle">
+    `lifecycle.isPaused` is `true` when the page is hidden, frozen or unloaded — no event plumbing in your loop.
+  </Card>
+  <Card title="Exactly once" icon="check">
+    `onPause` and `onResume` fire once per real transition, even when browsers emit duplicate events.
+  </Card>
+  <Card title="Focus tracking" icon="eye">
+    `isVisible` and `isFocused` are independent, so you can mute audio on blur without pausing the simulation.
+  </Card>
+  <Card title="Testable" icon="beaker">
+    Inject any `EventTarget` as document or target and drive the lifecycle from unit tests.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="screen-lifecycle" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="Game loop">
+
+```typescript
+import { ScreenLifecycle } from '@engineweb/screen-lifecycle'
+
+const lifecycle = new ScreenLifecycle({
+  onPause: () => {
+    audio.suspend()
+    saveGame()
+  },
+  onResume: () => {
+    audio.resume()
+    clock.reset()
+  },
+})
+
+function frame(now: number): void {
+  if (!lifecycle.isPaused) {
+    world.update(now)
+    renderer.draw(world)
+  }
+  requestAnimationFrame(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Page lifecycle">
+
+```typescript
+const lifecycle = new ScreenLifecycle({
+  onFreeze: () => flushSaves(), // Chrome Page Lifecycle
+  onPageHide: () => flushAnalytics(),
+  onPageShow: persisted => {
+    // Back/forward cache restore
+    if (persisted) restoreAudio()
+  },
+  onVisibilityChange: visible => console.log('visible:', visible),
+})
+```
+
+  </TabItem>
+  <TabItem label="Manual control">
+
+```typescript
+lifecycle.pause() // open the menu
+lifecycle.resume() // close the menu
+```
+
+`pause()` and `resume()` are idempotent: callbacks only run when the state changes.
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="SSR and tests">
+  Constructing without a `document` or `target` attaches nothing and never throws:
+
+```typescript
+const lifecycle = new ScreenLifecycle() // server-side: no listeners
+lifecycle.isPaused // false
+```
+
+  Pass fake event targets to drive transitions in tests:
+
+```typescript
+const lifecycle = new ScreenLifecycle({ document: fakeDocument, target: fakeWindow })
+fakeDocument.dispatchEvent(new Event('visibilitychange'))
+```
+
+</Aside>
+
+## API reference
+
+### `new ScreenLifecycle(options?)`
+
+| Option               | Description                                                            |
+| -------------------- | ---------------------------------------------------------------------- |
+| `document`           | Document used for visibility state. Defaults to the global `document`. |
+| `target`             | Target for lifecycle and focus events. Defaults to `window`.           |
+| `autoAttach`         | Attach listeners immediately. Defaults to `true`.                      |
+| `onVisibilityChange` | `(visible: boolean) => void` — fires when visibility changes.          |
+| `onPause`            | Fires once when transitioning from running to paused.                  |
+| `onResume`           | Fires once when transitioning from paused to running.                  |
+| `onFreeze`           | Fires on every Page Lifecycle `freeze` event.                          |
+| `onPageHide`         | Fires on every `pagehide` event.                                       |
+| `onPageShow`         | `(persisted: boolean) => void` — fires on every `pageshow` event.      |
+
+The constructor throws `TypeError` when `document` / `target` are not event targets or a callback is not a function.
+
+### Properties
+
+| Property     | Description                                 |
+| ------------ | ------------------------------------------- |
+| `isVisible`  | Whether the document is currently visible.  |
+| `isFocused`  | Whether the window currently has focus.     |
+| `isPaused`   | Whether the game loop should stop updating. |
+| `isAttached` | Whether listeners are currently attached.   |
+
+### Methods
+
+| Method            | Description                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| `attach(target?)` | Attaches listeners. Idempotent; a different target detaches from the previous one first. |
+| `detach()`        | Removes every listener. Safe to call repeatedly.                                         |
+| `dispose()`       | Detaches and makes the instance inert; later `attach()` calls are ignored.               |
+| `pause()`         | Pauses manually. Fires `onPause` only on a real transition.                              |
+| `resume()`        | Resumes manually. Fires `onResume` only on a real transition.                            |
+
+### State transitions
+
+| Event                        | Effect                                                  |
+| ---------------------------- | ------------------------------------------------------- |
+| `visibilitychange` (hidden)  | `isVisible = false`, `isPaused = true`                  |
+| `visibilitychange` (visible) | `isVisible = true`, `isPaused = false`                  |
+| `freeze`                     | `isPaused = true` (`onFreeze` always fires)             |
+| `resume`                     | `isPaused = false`                                      |
+| `pagehide`                   | `isPaused = true` (`onPageHide` always fires)           |
+| `pageshow`                   | `isPaused = false` (`onPageShow` receives `persisted`)  |
+| `blur` / `focus`             | `isFocused` only — never changes `isPaused`             |
+
+`attach()` reconciles `isVisible` / `isPaused` with the current document state without firing callbacks, so re-attaching never leaves a stale pause state.
+
+## Notes
+
+- `freeze` and `resume` are Chrome-only Page Lifecycle events; other browsers still get `visibilitychange` and `pagehide`, so `isPaused` stays correct.
+- `pageshow` fires with `persisted === true` after a back/forward cache restore — re-arm audio and network connections there.
+- The package does not touch `requestAnimationFrame`: you decide whether to skip updates, rendering or both.
+- Listeners never call `preventDefault`, so the browser remains free to discard the page.

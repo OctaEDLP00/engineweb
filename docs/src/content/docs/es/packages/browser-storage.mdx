@@ -1,0 +1,217 @@
+---
+title: '@engineweb/browser-storage'
+description: Persistencia con IndexedDB y Cache API para partidas, ajustes y recursos.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Persistencia para juegos en navegador — **partidas**, **ajustes** y **recursos** — detrás de una única API asíncrona y mínima.
+
+`localStorage` es síncrono, solo admite cadenas y está limitado a unos pocos megabytes. Este paquete usa **IndexedDB** para datos estructurados y la **Cache API** para recursos binarios grandes, con un backend en memoria para que el mismo código funcione en tests, workers y SSR.
+
+<Badge text="cero dependencias" variant="success" />
+<Badge text="clones estructurados" variant="note" />
+<Badge text="compatible con SSR" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/browser-storage"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Una interfaz" icon="puzzle">
+    `IndexedDbStorage`, `MemoryStorage` y la fachada `BrowserStorage` implementan el mismo contrato `StorageBackend`.
+  </Card>
+  <Card title="Fallback automático" icon="random">
+    `BrowserStorage` usa IndexedDB cuando existe y memoria en caso contrario, así los imports nunca fallan durante SSR.
+  </Card>
+  <Card title="Namespaces" icon="seti:folder">
+    `storage.namespace('saves')` prefija las claves como `saves:slot-1` y aísla `keys()` y `clear()`.
+  </Card>
+  <Card title="Caché de recursos" icon="open-book">
+    `AssetCache` envuelve `caches.open()` con `match`, `put`, `delete`, `keys` y `clear` para respuestas y streams.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="browser-storage" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Partidas y ajustes">
+
+```typescript
+import { BrowserStorage } from '@engineweb/browser-storage'
+
+const storage = await BrowserStorage.open({ database: 'my-game' })
+
+const saves = storage.namespace('saves')
+const settings = storage.namespace('settings')
+
+await saves.set('slot-1', { level: 3, hp: 12, inventory: ['sword', 'potion'] })
+await settings.set('volume', 0.8)
+
+const save = await saves.get<{ level: number }>('slot-1')
+const volume = (await settings.get<number>('volume')) ?? 1
+```
+
+Las claves se guardan físicamente como `saves:slot-1` y `settings:volume`, pero cada namespace solo ve sus propias entradas.
+
+  </TabItem>
+  <TabItem label="Backends explícitos">
+
+```typescript
+import { IndexedDbStorage, MemoryStorage } from '@engineweb/browser-storage'
+
+const persistent = new IndexedDbStorage({
+  database: 'my-game',
+  store: 'saves',
+  version: 2, // súbelo al añadir object stores
+})
+
+const ephemeral = new MemoryStorage()
+await ephemeral.set('draft', { level: 1 })
+```
+
+El object store se crea automáticamente durante `upgradeneeded`.
+
+  </TabItem>
+  <TabItem label="Caché de recursos">
+
+```typescript
+import { AssetCache } from '@engineweb/browser-storage'
+
+const assets = new AssetCache('my-game-v1')
+
+async function loadSprite(url: string): Promise<Response> {
+  const cached = await assets.match(url)
+  if (cached) return cached
+
+  const response = await fetch(url)
+  if (response.ok) await assets.put(url, response.clone())
+  return response
+}
+
+await assets.clear() // p. ej. al publicar una nueva versión
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="SSR y tests">
+  Sin `indexedDB` / `caches`, la fachada cae en memoria y `AssetCache` rechaza con
+  un error claro. Inyecta implementaciones falsas con `factory` / `cacheStorage`, o
+  pasa `{ backend: new MemoryStorage() }` a `BrowserStorage`:
+
+```typescript
+const storage = new BrowserStorage({ backend: new MemoryStorage() })
+```
+
+</Aside>
+
+## Referencia de la API
+
+### `StorageBackend`
+
+```typescript
+interface StorageBackend {
+  get<T>(key: string): Promise<T | undefined>
+  set<T>(key: string, value: T): Promise<void>
+  delete(key: string): Promise<boolean>
+  clear(): Promise<void>
+  keys(): Promise<Array<string>>
+  has(key: string): Promise<boolean>
+}
+```
+
+Todos los métodos rechazan con `TypeError` si la clave está vacía o no es una cadena.
+
+### `MemoryStorage`
+
+| Miembro             | Descripción                                                              |
+| ------------------- | ------------------------------------------------------------------------ |
+| `get` / `set` / ... | Contrato completo del backend.                                           |
+| `size`              | Número de entradas almacenadas.                                          |
+
+Los valores se clonan en profundidad con `structuredClone` (o JSON como fallback) al leer y escribir, así los llamadores nunca comparten referencias con el almacén.
+
+### `IndexedDbStorage`
+
+```typescript
+new IndexedDbStorage(options?: {
+  database?: string // 'engineweb'
+  store?: string // 'keyval'
+  version?: number // 1
+  factory?: IDBFactory // globalThis.indexedDB
+})
+```
+
+| Miembro          | Descripción                                                                  |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `ready()`        | Abre la conexión de forma anticipada para detectar fallos al arrancar.       |
+| `delete(key)`    | Resuelve `true` solo si la clave existía.                                    |
+| `keys()`         | Claves como cadenas desde `getAllKeys()`.                                    |
+| `close()`        | Cierra la conexión; la siguiente operación la reabre.                        |
+| `database/store` | Nombres configurados.                                                        |
+
+Si `indexedDB` no está disponible y no se pasa `factory`, las operaciones rechazan con un error explicativo en lugar de un `ReferenceError`.
+
+### `AssetCache`
+
+```typescript
+new AssetCache(name: string, options?: { cacheStorage?: CacheStorage })
+```
+
+| Método                   | Descripción                                                  |
+| ------------------------ | ------------------------------------------------------------ |
+| `match(request)`         | `Response` en caché, o `undefined` si no existe.             |
+| `put(request, response)` | Guarda o reemplaza una respuesta.                            |
+| `delete(request)`        | Elimina una entrada; resuelve `true` si existía.             |
+| `keys()`                 | Todas las `Request` en caché.                                |
+| `clear()`                | Elimina todas las entradas (la Cache API no tiene `clear`).  |
+
+Un nombre vacío lanza `TypeError`; sin la Cache API, las operaciones rechazan con un error claro.
+
+### `BrowserStorage`
+
+```typescript
+new BrowserStorage(options?: {
+  database?: string
+  store?: string
+  version?: number
+  backend?: StorageBackend
+})
+
+static open(options?): Promise<BrowserStorage>
+```
+
+| Miembro            | Descripción                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| `backend`          | Backend en uso: `IndexedDbStorage`, `MemoryStorage` o uno inyectado.               |
+| `isPersistent`     | `true` cuando está respaldado por IndexedDB.                                       |
+| `namespace(name)`  | Vista `StorageNamespace` con prefijo sobre el mismo backend.                       |
+| `open()`           | Construye la fachada y espera a `IndexedDbStorage.ready()`.                        |
+
+### `StorageNamespace`
+
+Implementa `StorageBackend` con el prefijo `name:`. `keys()` quita el prefijo y `clear()` solo elimina entradas del namespace. Expone `name`, `prefix` y `backend`.
+
+<Aside type="caution" title="El almacenamiento puede borrarse">
+  Los navegadores pueden limpiar IndexedDB y la Cache API por presión de
+  almacenamiento o en modo privado. Trata ambos como cachés: conserva en el
+  servidor todo lo que deba sobrevivir.
+</Aside>
+
+## Notas
+
+- IndexedDB guarda clones estructurados, no JSON — `Map`, `Set`, `Date`, `Blob` y `ArrayBuffer` se conservan intactos.
+- `AssetCache.put` sigue las reglas de la Cache API: solo se pueden guardar peticiones `GET` sobre `http(s)`.
+- Las conexiones se abren de forma perezosa; usa `BrowserStorage.open()` al arrancar para detectar bloqueos a tiempo.

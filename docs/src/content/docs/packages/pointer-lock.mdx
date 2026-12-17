@@ -1,0 +1,160 @@
+---
+title: '@engineweb/pointer-lock'
+description: SSR-safe Pointer Lock wrapper with zero-GC relative movement for FPS / 3D games.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Mouse capture and relative movement for first-person and 3D games. `@engineweb/pointer-lock` wraps the Pointer Lock API in a small state machine: it tracks `document.pointerLockElement`, accumulates `movementX` / `movementY` at event rate and lets your game loop consume them once per frame without allocating.
+
+The API is promise-based and never throws: unsupported environments and rejected requests resolve `false`, and the reason is forwarded to `onError`.
+
+<Badge text="zero allocations per frame" variant="success" />
+<Badge text="SSR safe" variant="note" />
+<Badge text="Esc-aware state" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/pointer-lock"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="Frame-rate independent" icon="rocket">
+    Deltas accumulate as events arrive; `consumeMovement()` returns the total and resets it, so aiming does not depend on event frequency.
+  </Card>
+  <Card title="Zero-GC consumption" icon="list-format">
+    `consumeMovement()` reuses an internal `{ x, y }` object by default. Pass your own object to keep the result across frames.
+  </Card>
+  <Card title="Clean sessions" icon="approve-check">
+    Accumulated movement is cleared on every lock / unlock transition, so a long pause never produces a huge first delta.
+  </Card>
+  <Card title="SSR safe" icon="warning">
+    No `document` means `isSupported === false`; `request()` / `exit()` resolve `false` instead of throwing a `ReferenceError`.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="pointer-lock" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="FPS camera">
+
+```typescript
+import { PointerLock } from '@engineweb/pointer-lock'
+
+const lock = new PointerLock({
+  onChange: locked => {
+    crosshair.hidden = !locked
+    if (!locked) pauseGame() // Esc released the pointer
+  },
+  onError: error => console.warn('pointer lock failed', error),
+})
+
+canvas.addEventListener('click', () => lock.request(canvas))
+
+function frame(): void {
+  const { x, y } = lock.consumeMovement()
+  if (x !== 0 || y !== 0) {
+    yaw -= x * sensitivity
+    pitch = clamp(pitch - y * sensitivity, -maxPitch, maxPitch)
+  }
+  requestAnimationFrame(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Keep the result">
+
+```typescript
+const delta = { x: 0, y: 0 }
+
+function frame(): void {
+  lock.consumeMovement(delta) // writes into delta and returns it
+  aim(delta.x, delta.y)
+}
+```
+
+  </TabItem>
+  <TabItem label="Per-event callback">
+
+```typescript
+const lock = new PointerLock({
+  onMove: (x, y) => {
+    smoothing.push(x, y) // raw deltas, one call per mousemove
+  },
+})
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="The lock is released by Esc">
+  Browsers always release the pointer when the user presses `Esc` and refuse to re-lock without a new
+  gesture. Treat `onChange(false, null)` as "pause the game" and call `request()` again from a click.
+</Aside>
+
+## API reference
+
+### `new PointerLock(options?)`
+
+| Option       | Type                                                    | Description                                                                     |
+| ------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `document`   | `Document`                                              | Document to drive. Defaults to the global `document`, or `null` on the server.  |
+| `target`     | `EventTarget`                                           | Receives `pointerlockchange`, `pointerlockerror` and `mousemove`. Defaults to the document. |
+| `element`    | `Element`                                               | Default element for `request()` when no argument is given.                      |
+| `autoAttach` | `boolean`                                               | Attach listeners in the constructor. Defaults to `true`.                        |
+| `onChange`   | `(isLocked: boolean, element: Element \| null) => void` | Called once per lock transition.                                                |
+| `onError`    | `(error: unknown) => void`                              | Called with rejection reasons, thrown values and `pointerlockerror` events.     |
+| `onMove`     | `(movementX: number, movementY: number) => void`        | Called for every `mousemove` received while locked.                             |
+
+### Members
+
+| Member        | Type              | Description                                                        |
+| ------------- | ----------------- | ------------------------------------------------------------------ |
+| `isSupported` | `boolean`         | Whether the document exposes the Pointer Lock API.                 |
+| `isLocked`    | `boolean`         | Whether the pointer is currently locked.                           |
+| `element`     | `Element \| null` | Element currently holding the lock (not the configured default).   |
+| `movementX`   | `number`          | Horizontal movement accumulated since the last `consumeMovement`.  |
+| `movementY`   | `number`          | Vertical movement accumulated since the last `consumeMovement`.    |
+
+### Methods
+
+| Method                  | Returns                     | Description                                                                       |
+| ----------------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| `request(element?)`     | `Promise<boolean>`          | Requests the lock. Resolves `false` when unsupported or rejected.                 |
+| `exit()`                | `Promise<boolean>`          | Releases the lock. Resolves `true` when already unlocked (no-op).                 |
+| `consumeMovement(out?)` | `{ x: number; y: number }`  | Returns accumulated movement and resets it. Reuses `out` or an internal object.   |
+| `attach(target?)`       | `void`                      | Starts listening; idempotent for the same target.                                 |
+| `detach()`              | `void`                      | Stops listening; safe to call repeatedly.                                         |
+| `dispose()`             | `void`                      | Detaches and makes the manager inert; later requests resolve `false`.             |
+
+```typescript
+interface PointerLockOptions {
+  document?: Document
+  target?: EventTarget
+  element?: Element
+  autoAttach?: boolean
+  onChange?: (isLocked: boolean, element: Element | null) => void
+  onError?: (error: unknown) => void
+  onMove?: (movementX: number, movementY: number) => void
+}
+```
+
+## Notes
+
+- **Requests need a user gesture.** Browsers reject `requestPointerLock()` outside a click or key handler; the rejection is reported through `onError`.
+- **`consumeMovement()` returns the internal scratch object** unless you pass `out`. Do not keep the default result across frames; copy `x` / `y` or provide your own object.
+- **Movement accumulates only while locked**, at event rate. Call `consumeMovement()` once per frame (or per physics step) for frame-rate independent aiming.
+- **Deltas reset on every transition.** Locking and unlocking both clear the accumulator, so a long pause never produces a huge first delta.
+- **`onError` may fire twice** in browsers that both reject the request promise and dispatch `pointerlockerror` for the same failure.
+- **Unsupported environments are not errors.** Methods resolve `false` and `onError` is not called; use `isSupported` to hide UI.
+- **No `unadjustedMovement` option** is exposed: `requestPointerLock()` is called without arguments, so browsers may apply OS mouse acceleration.

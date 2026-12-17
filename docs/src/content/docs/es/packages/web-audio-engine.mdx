@@ -1,0 +1,211 @@
+---
+title: '@engineweb/web-audio-engine'
+description: Motor de grafo Web Audio para juegos — buses, routing, efectos, espacialización y ciclo de vida.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+La capa de grafo sobre la Web Audio API: buses con nombre, efectos de inserción, espacialización con panners y un desmontaje determinista. Combínalo con `@engineweb/audio-synthesis` cuando necesites voces FM, ruido o envolventes ADSR — este paquete decide a dónde va cada sonido y cuándo se detiene.
+
+<Badge text="Buses + routing" variant="tip" />
+<Badge text="5 efectos de inserción" variant="success" />
+<Badge text="Audio espacial" variant="note" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/web-audio-engine"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Buses con nombre" icon="list-format">
+    Volumen, mute y destino independientes por canal, con un registro que el motor puede desmontar.
+  </Card>
+  <Card title="Handles de reproducción" icon="play">
+    Loop, rate, offset, duración y planificación, más una promesa que siempre se resuelve.
+  </Card>
+  <Card title="Efectos de inserción" icon="setting">
+    Delay, filtro, compresor, distorsión y reverb por convolución con impulsos generados.
+  </Card>
+  <Card title="Cadenas espaciales" icon="random">
+    Posición, orientación, modelos de distancia y conos de atenuación con transformaciones del listener.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="web-audio-engine" />
+
+## Uso
+
+```typescript
+import { AudioEngine, createEffect } from '@engineweb/web-audio-engine'
+
+const context = new AudioContext()
+const engine = new AudioEngine(context, { masterVolume: 0.9 })
+await engine.resume() // los navegadores requieren un gesto del usuario
+
+const sfx = engine.createBus('sfx', { volume: 0.8 })
+const music = engine.createBus('music', { volume: 0.4 })
+
+const reverb = createEffect(context, 'reverb', { duration: 2.5, decay: 3 })
+music.gain.connect(reverb)
+reverb.connect(engine.master)
+
+const playback = sfx.play(explosionBuffer, { volume: 0.9, playbackRate: 1.1 })
+await playback.ended
+```
+
+<Tabs>
+  <TabItem label="Mezcla de buses">
+
+```typescript
+const ui = engine.createBus('ui', { volume: 0.6 })
+ui.muted = true // conserva el volumen guardado
+ui.setVolume(0.35)
+ui.connect(engine.master) // reencamina la salida del bus
+```
+
+  </TabItem>
+  <TabItem label="Sonido espacial">
+
+```typescript
+engine.setListenerPosition(player.x, player.y, player.z)
+engine.setListenerOrientation(forwardX, forwardY, forwardZ, 0, 1, 0)
+
+sfx.play(engineBuffer, {
+  loop: true,
+  spatial: {
+    position: { x: 12, y: 0, z: -4 },
+    refDistance: 2,
+    maxDistance: 80,
+    panningModel: 'HRTF',
+    distanceModel: 'inverse',
+  },
+})
+```
+
+  </TabItem>
+  <TabItem label="Cadena de efectos">
+
+```typescript
+const delay = createEffect(context, 'delay', { delayTime: 0.18, feedback: 0.35 })
+const filter = createEffect(context, 'filter', { filterType: 'lowpass', frequency: 1800 })
+
+sfx.gain.connect(delay)
+delay.connect(filter)
+filter.connect(engine.master)
+```
+
+  </TabItem>
+  <TabItem label="Desmontaje">
+
+```typescript
+sfx.stopAll() // detiene todas las reproducciones del bus
+engine.removeBus('ui') // detiene + desconecta + desregistra
+engine.dispose() // detiene todo, desconecta buses y master (idempotente)
+```
+
+  </TabItem>
+</Tabs>
+
+## Referencia de la API
+
+### `new AudioEngine(context, options?)`
+
+Acepta cualquier objeto con la superficie de creación de `AudioContext` (`createGain`, `createBufferSource`, `createPanner`, `createBuffer`) más `destination` y `listener`. Si no, `TypeError`; `RangeError` cuando `masterVolume` queda fuera de `[0, 1]`.
+
+| Miembro                                          | Descripción                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `context`                                        | El `AudioContext` recibido.                                                    |
+| `master`                                         | `GainNode` maestro, conectado a `destination`.                                 |
+| `busCount`                                       | Número de buses registrados.                                                   |
+| `isDisposed`                                     | Indica si `dispose()` ya se ejecutó.                                           |
+| `resume()` / `suspend()`                         | Delegan en el contexto.                                                        |
+| `createBus(name, options?)`                      | Crea un bus hacia `master` o `options.destination`.                            |
+| `getBus(name)`                                   | Devuelve el bus o `null`.                                                      |
+| `removeBus(name)`                                | Detiene y desmonta un bus; `true` si se eliminó.                               |
+| `setListenerPosition(x, y, z)`                   | Actualiza la posición del listener (fallback a `setPosition`).                 |
+| `setListenerOrientation(fx, fy, fz, ux, uy, uz)` | Actualiza los vectores forward/up (fallback a `setOrientation`).               |
+| `dispose()`                                      | Detiene todo y desconecta el grafo. Idempotente; deja el contexto abierto.     |
+
+### `AudioBus`
+
+Grafo: `input → gain → destination`.
+
+| Miembro                                  | Descripción                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------ |
+| `input` / `gain`                         | Nodo de entrada unitario / nodo de volumen y mute.                             |
+| `volume` / `muted`                       | Volumen lineal `[0, 1]` y estado de mute; el mute conserva el volumen.          |
+| `play(buffer, options?)`                 | Inicia un buffer y devuelve un `AudioPlayback`.                                |
+| `stopAll()`                              | Detiene todas las reproducciones del bus.                                      |
+| `createSpatialSource(options?)`          | Crea una cadena con panner ya encaminada al bus.                               |
+| `connect(destination)` / `disconnect()`  | Reemplaza o desconecta la salida del bus.                                      |
+
+**`PlayOptions`**
+
+| Opción         | Defecto | Descripción                                                          |
+| -------------- | ------- | -------------------------------------------------------------------- |
+| `loop`         | `false` | Repetir hasta `stop()`.                                              |
+| `volume`       | `1`     | Ganancia por reproducción en `[0, 1]`.                               |
+| `playbackRate` | `1`     | Multiplicador de velocidad, `> 0`.                                   |
+| `when`         | ahora   | Tiempo de inicio del contexto en segundos, `>= 0`.                   |
+| `offset`       | `0`     | Offset en el buffer en segundos, `>= 0` y `<= buffer.duration`.      |
+| `duration`     | —       | Segundos a reproducir, `> 0`.                                        |
+| `spatial`      | —       | Encamina por un `PannerNode`; ver `SpatialOptions`.                  |
+
+### `AudioPlayback`
+
+| Miembro  | Descripción                                                                     |
+| -------- | ------------------------------------------------------------------------------- |
+| `source` | `AudioBufferSourceNode` nativo.                                                 |
+| `gain`   | `GainNode` de la reproducción.                                                  |
+| `ended`  | Se resuelve al terminar o al llamar `stop()`; nunca se rechaza.                 |
+| `stop()` | Detiene y libera la reproducción. Idempotente.                                  |
+
+### `SpatialSource` y `SpatialOptions`
+
+`SpatialSource` expone `panner`, `gain`, `setPosition(x, y, z)`, `setOrientation(x, y, z)`, `connect(destination)` y `disconnect()`.
+
+| Opción           | Defecto        | Rango / valores                            |
+| ---------------- | -------------- | ------------------------------------------ |
+| `position`       | `{0, 0, 0}`    | `{ x, y, z }` finito.                      |
+| `orientation`    | `{1, 0, 0}`    | `{ x, y, z }` finito.                      |
+| `refDistance`    | `1`            | `> 0`.                                     |
+| `maxDistance`    | `10000`        | `>= refDistance`.                          |
+| `rolloffFactor`  | `1`            | `>= 0`.                                    |
+| `coneInnerAngle` | `360`          | `[0, 360]` grados.                         |
+| `coneOuterAngle` | `360`          | `[0, 360]` grados.                         |
+| `coneOuterGain`  | `0`            | `[0, 1]`.                                  |
+| `panningModel`   | `'equalpower'` | `'equalpower'` o `'HRTF'`.                 |
+| `distanceModel`  | `'inverse'`    | `'linear'`, `'inverse'` o `'exponential'`. |
+
+### `createEffect(context, kind, options?)`
+
+Devuelve un nodo de inserción sin conectar; únelo entre una fuente/bus y un destino.
+
+| Tipo           | Nodo                     | Opciones (defectos)                                                                                      |
+| -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `'delay'`      | `DelayNode`              | `maxDelayTime` `1` `(0, 60]`, `delayTime` `0.25`, `feedback` `0.3` `[0, 1)`.                              |
+| `'filter'`     | `BiquadFilterNode`       | `filterType` `'lowpass'`, `frequency` `1000` `[10, sampleRate / 2]`, `q` `1`, `filterGain` `0` dB.        |
+| `'compressor'` | `DynamicsCompressorNode` | `threshold` `-24` dB, `knee` `30` dB, `ratio` `12`, `attack` `0.003` s, `release` `0.25` s.              |
+| `'distortion'` | `WaveShaperNode`         | `amount` `0.5` `[0, 1]`, `oversample` `'4x'`.                                                            |
+| `'reverb'`     | `ConvolverNode`          | `duration` `2` s, `decay` `2`, `reverse` `false`, `normalize` `true`.                                    |
+
+Los impulsos de reverb se generan localmente en un `AudioBuffer` estéreo a la frecuencia de muestreo del contexto — sin peticiones de red ni assets de audio.
+
+## Ciclo de vida y validación
+
+<Aside type="note">
+  Nombres, opciones, tipos de efecto y modelos inválidos lanzan `TypeError`; los números no finitos o
+  fuera de rango lanzan `RangeError`. La validación ocurre antes de crear cualquier nodo.
+</Aside>
+
+`dispose()` detiene todas las reproducciones, desconecta cada bus y la ganancia maestra, y es seguro llamarlo dos veces. No cierra el `AudioContext` — ciérralo tú si lo creaste.
+
+`play()` asigna una fuente, una ganancia y (opcionalmente) un panner, además de una promesa `ended` y un closure de limpieza por llamada. Es inherente a Web Audio; para ráfagas muy altas de one-shots, reutiliza una fuente cableada a mano mediante `createSpatialSource`.

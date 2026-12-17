@@ -1,0 +1,150 @@
+---
+title: '@engineweb/game-loop'
+description: Loop de timestep fijo con interpolación de render y fuentes de tiempo inyectables.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Loop de juego para navegadores — timestep fijo, interpolación de render, límites de frame y fuentes de tiempo totalmente inyectables.
+
+El scheduler, el reloj y los callbacks se inyectan todos, así que el mismo loop corre en tests unitarios y en un servidor headless sin navegador.
+
+<Badge text="timestep fijo" variant="success" />
+<Badge text="interpolación de render" variant="note" />
+<Badge text="testeable sin navegador" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/game-loop"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Timestep fijo" icon="rocket">
+    La simulación avanza en incrementos exactos de `fixedStep` — la física queda determinista a 30, 60 o 144 Hz.
+  </Card>
+  <Card title="Interpolación de render" icon="graph">
+    `render(alpha)` corre una vez por frame mostrado con el factor de mezcla entre los últimos dos estados fijos: sin temblores en refresh rates raros.
+  </Card>
+  <Card title="Las pausas se limitan dos veces" icon="shield">
+    `maxFrameTime` limita el delta entrante, `maxSubSteps` acota el trabajo de recuperación y todo lo demás cae en `droppedUpdates`.
+  </Card>
+  <Card title="Todo inyectable" icon="random">
+    `raf`, `caf` y `now` son opciones — o llamá `advance(now)` y manejá los frames a mano.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="game-loop" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Loop en navegador">
+
+```typescript
+import { GameLoop } from '@engineweb/game-loop'
+
+const loop = new GameLoop({
+  fixedStep: 1 / 60,
+  update: dt => world.step(dt), // dt siempre es exactamente `fixedStep`
+  render: alpha => renderer.draw(world.interpolate(alpha)),
+})
+
+loop.start()
+// más tarde: loop.stop()
+```
+
+  </TabItem>
+  <TabItem label="Headless / tests">
+
+```typescript
+const loop = new GameLoop({ update: dt => world.step(dt) })
+
+loop.advance(0) // origen
+loop.advance(16.7) // maneja update() igual que un frame real
+loop.updates // cantidad de steps fijos ejecutados
+loop.alpha // factor de interpolación para renderizar
+```
+
+  </TabItem>
+  <TabItem label="Ajustes">
+
+```typescript
+const loop = new GameLoop({
+  fixedStep: 1 / 120, // simulación a 120 Hz
+  maxSubSteps: 8, // hasta 8 steps de recuperación por frame
+  maxFrameTime: 0.1, // una pausa aporta como máximo 100 ms
+  update: dt => world.step(dt),
+})
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="tip" title="¿Por qué timestep fijo?">
+  Un `dt` variable hace que la física dependa del frame rate: una máquina a 144 Hz y otra a 30 Hz
+  simulan mundos distintos. Los steps fijos hacen reproducibles los replays y los reportes de bugs, y
+  `alpha` es lo que mantiene el render suave de todas formas.
+</Aside>
+
+## Referencia de la API
+
+### `new GameLoop(options)`
+
+| Opción         | Descripción                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------- |
+| `update`       | **Requerido.** Se llama una vez por step fijo con el step en segundos.                              |
+| `render`       | Se llama una vez por frame con `alpha ∈ [0, 1)`. Omitilo para correr headless.                       |
+| `fixedStep`    | Step de simulación en segundos, `> 0`. Predeterminado `1 / 60`.                                     |
+| `maxSubSteps`  | Máximo de updates fijos por frame, entero positivo. Predeterminado `5`.                             |
+| `maxFrameTime` | Delta máximo de frame aceptado en segundos, `> 0`. Predeterminado `0.25`.                           |
+| `raf` / `caf`  | Scheduler de frames y su cancelación. Predeterminado `requestAnimationFrame` / `cancelAnimationFrame` (timers en Node). |
+| `now`          | Fuente de tiempo en milisegundos. Predeterminado `performance.now()`.                                |
+
+### Propiedades
+
+| Propiedad               | Descripción                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| `running` / `isRunning` | Si el loop está programado.                                                          |
+| `fixedStep`             | El step de simulación configurado, en segundos.                                     |
+| `alpha`                 | Factor de interpolación del frame más reciente, en `[0, 1)`.                         |
+| `frames`                | Frames renderizados desde el último `reset()`.                                       |
+| `updates`               | Updates fijos ejecutados desde el último `reset()`.                                 |
+| `droppedUpdates`        | Updates fijos descartados porque el backlog superó `maxSubSteps`.                    |
+
+### Métodos
+
+| Método           | Descripción                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `start()`        | Programa el primer frame. Idempotente.                                                          |
+| `stop()`         | Desprograma el loop. Idempotente.                                                               |
+| `advance(now?)`  | Maneja un frame con un timestamp explícito — el equivalente manual de un callback del scheduler. |
+| `reset(now?)`    | Pone contadores y acumulador a cero, reiniciando el origen. No arranca ni detiene el loop.      |
+
+```typescript
+interface GameLoopOptions {
+  fixedStep?: number
+  maxSubSteps?: number
+  maxFrameTime?: number
+  update: (dt: number) => void
+  render?: (alpha: number) => void
+  raf?: (callback: (now: number) => void) => number
+  caf?: (handle: number) => void
+  now?: () => number
+}
+```
+
+## Notas
+
+- **La espiral de muerte se limita dos veces.** `maxFrameTime` recorta el delta entrante y `maxSubSteps` acota el trabajo de recuperación. Todo lo demás va a `droppedUpdates` — el tiempo se pierde a propósito en vez de encolarse para siempre.
+- **El tiempo hacia atrás produce cero.** Un timestamp retrocedido no aporta delta en vez de rebobinar la simulación.
+- **El frame de origen renderiza.** El primer `advance()` fija el timestamp y llama `render(0)` para que un juego pueda dibujar de inmediato.
+- **`start()`/`stop()` son idempotentes**, y un callback del scheduler entregado tras `stop()` no reprograma nada.
+- **Alcance sin GC.** Los frames en estado estacionario no asignan memoria: el loop solo toca sus propios campos y tus callbacks.

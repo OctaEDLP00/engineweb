@@ -1,0 +1,168 @@
+---
+title: '@engineweb/render-device'
+description: WebGPU/WebGL capability probing, unified context-loss handling and deterministic teardown.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Graphics device detection and lifecycle — probe what the browser offers, acquire a device with ordered fallback, and handle every flavor of loss through one channel.
+
+The acquired `GPUDevice`, `GPUCanvasContext` and WebGL context are handed through **unwrapped**: this package manages acquisition, capabilities and loss, it does not wrap the rendering API itself.
+
+<Badge text="WebGPU → WebGL 2 → WebGL fallback" variant="success" />
+<Badge text="one onLost() channel" variant="note" />
+<Badge text="SSR/Node-safe detection" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/render-device"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="Side-effect-free detection" icon="search">
+    `detectBackends()` reports `{ webgpu, webgl2, webgl }` without touching a canvas or requesting an adapter. A bare environment (SSR, Node) reports all-`false` instead of throwing.
+  </Card>
+  <Card title="Canvas-safe acquisition" icon="rocket">
+    `RenderDevice.create()` walks your `preference` until something sticks — and probes `getContext('webgpu')` **last**, because a successful probe binds the canvas and would block the WebGL fallback.
+  </Card>
+  <Card title="One `onLost` channel" icon="warning">
+    WebGPU's `device.lost`, WebGL's `webglcontextlost` and `destroy()` all arrive at the same listeners with a unified `DeviceLost` shape. Late subscribers fire immediately; the first loss wins.
+  </Card>
+  <Card title="Deterministic teardown" icon="stopwatch">
+    `destroy()` is idempotent: it destroys the WebGPU device, calls `WEBGL_lose_context.loseContext()` for WebGL and detaches only this package's internal listeners.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="render-device" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="Detect">
+
+```typescript
+import { detectBackends } from '@engineweb/render-device'
+
+const { webgpu, webgl2 } = detectBackends()
+const label = webgpu ? 'WebGPU' : webgl2 ? 'WebGL 2' : 'WebGL 1'
+```
+
+  </TabItem>
+  <TabItem label="Acquire">
+
+```typescript
+import { RenderDevice } from '@engineweb/render-device'
+
+const device = await RenderDevice.create({
+  canvas,
+  preference: ['webgpu', 'webgl2', 'webgl'],
+  powerPreference: 'high-performance',
+})
+
+if (device.kind === 'webgpu') {
+  device.gpuContext?.configure({
+    device: device.gpu,
+    format: device.preferredCanvasFormat,
+    alphaMode: 'premultiplied',
+  })
+}
+
+console.log(device.capabilities) // limits, info, extensions/features
+```
+
+  </TabItem>
+  <TabItem label="Handle loss">
+
+```typescript
+import { RenderDevice } from '@engineweb/render-device'
+
+const stop = device.onLost(info => {
+  // 'unknown' = GPU crash, 'context-lost' = eviction, 'destroyed' = our teardown
+  showReloadPrompt(info.reason)
+})
+
+if (device.kind !== 'webgpu') {
+  device.onRestored(() => recreateGpuResources()) // WebGL only
+}
+
+// …later
+stop()
+device.destroy() // idempotent
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="WebGPU types are structural">
+  The DOM lib has no WebGPU types, so `gpu`, `gpuContext` and the adapter/device interfaces are
+  structural views (`GpuDeviceLike`, …). Cast them to the real types at your boundary or install
+  `@webgpu/types` in your app — this package ships neither.
+</Aside>
+
+## API reference
+
+### Detection
+
+| Function                       | Description                                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `detectBackends(env?)`         | `{ webgpu, webgl2, webgl }` — feature detection with no side effects. Pass `env` to probe a fake environment.             |
+| `isBackendAvailable(backend, env?)` | Whether a single backend passes detection. Unknown names return `false`.                                            |
+
+### `RenderDevice.create(options)`
+
+| Option                 | Description                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------- |
+| `canvas`               | The canvas that will present frames. Required.                                                          |
+| `preference`           | Backends to try, in order. Defaults to `['webgpu', 'webgl2', 'webgl']`.                                 |
+| `powerPreference`      | Power preference for the WebGPU adapter and WebGL context. Defaults to `'default'`.                     |
+| `forceFallbackAdapter` | WebGPU: allow a software (fallback) adapter. Defaults to `false`.                                       |
+| `contextAttributes`    | WebGL: extra context attributes merged over `powerPreference`.                                          |
+| `env`                  | Test injection points (`navigatorGpu`, `getContext`) — no browser needed.                               |
+
+| Member                      | Description                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `kind`                      | The backend that was actually acquired.                                                                |
+| `capabilities`              | `GpuCapabilities` or `WebGLCapabilities` for the acquired backend.                                     |
+| `gpu` / `gl` / `gpuContext` | Raw handles (`null` where not applicable). Pass-through, unwrapped.                                     |
+| `preferredCanvasFormat`     | `navigator.gpu.getPreferredCanvasFormat()`, or `null`.                                                  |
+| `canvas`                    | The canvas this device presents through.                                                                |
+| `lost`                      | The `DeviceLost` that ended the device, or `null` while healthy.                                       |
+| `onLost(listener)`          | Subscribe to device loss; late subscribers are called immediately. Returns an idempotent unsubscribe.   |
+| `onRestored(listener)`      | Subscribe to WebGL context restoration. Returns an idempotent unsubscribe.                              |
+| `destroy()`                 | Deterministic, idempotent teardown; reports `reason: 'destroyed'`.                                     |
+
+### Capability readers
+
+```typescript
+readWebglCapabilities(ctx): WebGLCapabilities // TypeError when not a context
+readGpuCapabilities(adapter): Promise<GpuCapabilities> // TypeError when not an adapter
+GPU_LIMIT_KEYS: Array<string> // the portable limit subset copied into capabilities.limits
+```
+
+```typescript
+type RenderBackend = 'webgpu' | 'webgl2' | 'webgl'
+interface DeviceLost {
+  backend: RenderBackend
+  reason: 'destroyed' | 'unknown' | 'context-lost'
+  message: string
+}
+```
+
+The GL enum values used by the reader (`GL_VENDOR`, `GL_VERSION`, `GL_MAX_TEXTURE_SIZE`, `LOSE_CONTEXT`, `DEBUG_RENDERER_INFO`, …) are exported too.
+
+## Notes
+
+- **Detection ≠ acquisition.** `detectBackends()` means "the API exists"; `RenderDevice.create()` means "a device works here". A `navigator.gpu` can still yield a `null` adapter — `create` falls through instead of failing.
+- **The canvas is probed last, on purpose.** `getContext('webgpu')` only runs after an adapter and device are secured; a WebGPU device whose context never appears is destroyed immediately instead of leaking.
+- **All failures are collected.** When every backend is exhausted, `create` throws an `Error` naming the attempted backends with the first *thrown* failure as `cause` (absent when everything merely reported unavailable).
+- **The first loss wins.** `destroy()` after a context loss keeps the original `context-lost` info, and a late `onLost` subscriber always receives exactly one `DeviceLost`.
+- **`destroy()` only detaches this package's listeners.** Your own canvas listeners keep working; only the internal `webglcontextlost`/`webglcontextrestored` pair is removed.
+- **WebGPU loss is permanent, WebGL loss may restore.** Re-run `RenderDevice.create()` after a WebGPU loss; use `onRestored` to recreate WebGL resources.

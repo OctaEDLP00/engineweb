@@ -1,0 +1,161 @@
+---
+title: '@engineweb/pointer-lock'
+description: Envoltorio SSR-safe de Pointer Lock con movimiento relativo zero-GC para juegos FPS / 3D.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Captura de ratón y movimiento relativo para juegos en primera persona y 3D. `@engineweb/pointer-lock` envuelve la Pointer Lock API en una pequeña máquina de estados: sigue `document.pointerLockElement`, acumula `movementX` / `movementY` a la frecuencia de los eventos y permite que el bucle del juego los consuma una vez por frame sin alojar memoria.
+
+La API se basa en promesas y nunca lanza: los entornos no soportados y las peticiones rechazadas resuelven `false`, y el motivo se envía a `onError`.
+
+<Badge text="cero alojamiento por frame" variant="success" />
+<Badge text="compatible con SSR" variant="note" />
+<Badge text="estado consciente de Esc" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/pointer-lock"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Independiente del frame rate" icon="rocket">
+    Los deltas se acumulan según llegan los eventos; `consumeMovement()` devuelve el total y lo reinicia, así apuntar no depende de la frecuencia de eventos.
+  </Card>
+  <Card title="Consumo zero-GC" icon="list-format">
+    `consumeMovement()` reutiliza un objeto interno `{ x, y }` por defecto. Pasa el tuyo para conservar el resultado entre frames.
+  </Card>
+  <Card title="Sesiones limpias" icon="approve-check">
+    El movimiento acumulado se limpia en cada transición de bloqueo / desbloqueo, así una pausa larga nunca produce un primer delta enorme.
+  </Card>
+  <Card title="Compatible con SSR" icon="warning">
+    Sin `document`, `isSupported === false`; `request()` / `exit()` resuelven `false` en lugar de lanzar un `ReferenceError`.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="pointer-lock" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Cámara FPS">
+
+```typescript
+import { PointerLock } from '@engineweb/pointer-lock'
+
+const lock = new PointerLock({
+  onChange: locked => {
+    crosshair.hidden = !locked
+    if (!locked) pauseGame() // Esc liberó el puntero
+  },
+  onError: error => console.warn('pointer lock failed', error),
+})
+
+canvas.addEventListener('click', () => lock.request(canvas))
+
+function frame(): void {
+  const { x, y } = lock.consumeMovement()
+  if (x !== 0 || y !== 0) {
+    yaw -= x * sensitivity
+    pitch = clamp(pitch - y * sensitivity, -maxPitch, maxPitch)
+  }
+  requestAnimationFrame(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Conservar el resultado">
+
+```typescript
+const delta = { x: 0, y: 0 }
+
+function frame(): void {
+  lock.consumeMovement(delta) // escribe en delta y lo devuelve
+  aim(delta.x, delta.y)
+}
+```
+
+  </TabItem>
+  <TabItem label="Callback por evento">
+
+```typescript
+const lock = new PointerLock({
+  onMove: (x, y) => {
+    smoothing.push(x, y) // deltas crudos, una llamada por mousemove
+  },
+})
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Esc libera el bloqueo">
+  Los navegadores siempre liberan el puntero cuando el usuario pulsa `Esc` y se niegan a volver a
+  bloquearlo sin un nuevo gesto. Trata `onChange(false, null)` como «pausar el juego» y vuelve a
+  llamar a `request()` desde un clic.
+</Aside>
+
+## Referencia de la API
+
+### `new PointerLock(options?)`
+
+| Opción       | Tipo                                                    | Descripción                                                                     |
+| ------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `document`   | `Document`                                              | Documento a controlar. Por defecto el `document` global, o `null` en el servidor. |
+| `target`     | `EventTarget`                                           | Recibe `pointerlockchange`, `pointerlockerror` y `mousemove`. Por defecto el documento. |
+| `element`    | `Element`                                               | Elemento por defecto para `request()` cuando no se pasa argumento.              |
+| `autoAttach` | `boolean`                                               | Adjunta los listeners en el constructor. Por defecto `true`.                    |
+| `onChange`   | `(isLocked: boolean, element: Element \| null) => void` | Se llama una vez por transición de bloqueo.                                     |
+| `onError`    | `(error: unknown) => void`                              | Recibe motivos de rechazo, valores lanzados y eventos `pointerlockerror`.       |
+| `onMove`     | `(movementX: number, movementY: number) => void`        | Se llama por cada `mousemove` recibido mientras está bloqueado.                 |
+
+### Miembros
+
+| Miembro       | Tipo              | Descripción                                                             |
+| ------------- | ----------------- | ----------------------------------------------------------------------- |
+| `isSupported` | `boolean`         | Indica si el documento expone la Pointer Lock API.                      |
+| `isLocked`    | `boolean`         | Indica si el puntero está bloqueado actualmente.                        |
+| `element`     | `Element \| null` | Elemento que tiene el bloqueo (no el configurado por defecto).          |
+| `movementX`   | `number`          | Movimiento horizontal acumulado desde el último `consumeMovement`.      |
+| `movementY`   | `number`          | Movimiento vertical acumulado desde el último `consumeMovement`.        |
+
+### Métodos
+
+| Método                  | Devuelve                   | Descripción                                                                       |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| `request(element?)`     | `Promise<boolean>`         | Solicita el bloqueo. Resuelve `false` si no se soporta o se rechaza.              |
+| `exit()`                | `Promise<boolean>`         | Libera el bloqueo. Resuelve `true` si ya estaba libre (sin efecto).               |
+| `consumeMovement(out?)` | `{ x: number; y: number }` | Devuelve el movimiento acumulado y lo reinicia. Reutiliza `out` o un objeto interno. |
+| `attach(target?)`       | `void`                     | Empieza a escuchar; idempotente para el mismo target.                             |
+| `detach()`              | `void`                     | Deja de escuchar; seguro de llamar repetidamente.                                 |
+| `dispose()`             | `void`                     | Desadjunta e inutiliza el gestor; las peticiones posteriores resuelven `false`.   |
+
+```typescript
+interface PointerLockOptions {
+  document?: Document
+  target?: EventTarget
+  element?: Element
+  autoAttach?: boolean
+  onChange?: (isLocked: boolean, element: Element | null) => void
+  onError?: (error: unknown) => void
+  onMove?: (movementX: number, movementY: number) => void
+}
+```
+
+## Notas
+
+- **Las peticiones requieren un gesto del usuario.** Los navegadores rechazan `requestPointerLock()` fuera de un manejador de clic o tecla; el rechazo se reporta por `onError`.
+- **`consumeMovement()` devuelve el objeto interno** salvo que pases `out`. No conserves el resultado por defecto entre frames; copia `x` / `y` o proporciona tu propio objeto.
+- **El movimiento solo se acumula mientras está bloqueado**, a la frecuencia de los eventos. Llama a `consumeMovement()` una vez por frame (o por paso de física) para apuntar de forma independiente del frame rate.
+- **Los deltas se reinician en cada transición.** Bloquear y desbloquear limpian el acumulador, así una pausa larga nunca produce un primer delta enorme.
+- **`onError` puede dispararse dos veces** en navegadores que rechazan la promesa y además emiten `pointerlockerror` por el mismo fallo.
+- **Los entornos no soportados no son errores.** Los métodos resuelven `false` y no se llama a `onError`; usa `isSupported` para ocultar la interfaz.
+- **No se expone `unadjustedMovement`**: se llama a `requestPointerLock()` sin argumentos, así que los navegadores pueden aplicar la aceleración del ratón del sistema operativo.

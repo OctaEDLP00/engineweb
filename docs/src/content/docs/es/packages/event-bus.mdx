@@ -1,0 +1,146 @@
+---
+title: '@engineweb/event-bus'
+description: Bus pub/sub tipado con wildcards, manejadores `once` y aislamiento de errores.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Bus pub/sub tipado para juegos — nombres de eventos y payloads verificados en tiempo de compilación, listeners wildcard, manejadores `once`, aislamiento de errores y despacho sin asignaciones.
+
+Desacoplá productores de consumidores: el gameplay emite `'player-died'`, el HUD y el audio se suscriben, y ninguno conoce al otro. El mapa tipado conserva la seguridad que pierden los eventos por string.
+
+<Badge text="eventos tipados" variant="success" />
+<Badge text="emit nunca lanza" variant="note" />
+<Badge text="despacho sin GC" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/event-bus"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Eventos tipados" icon="rocket">
+    Declará un mapa de nombre de evento → payload y cada `emit`/`on` se verifica en compilación; los errores tipográficos rompen el build, no el frame.
+  </Card>
+  <Card title="Un sistema roto no puede tumbar el frame" icon="shield">
+    Un listener que lanza se reporta a través de `onError` y los demás siguen corriendo — `emit` nunca lanza.
+  </Card>
+  <Card title="Despacho a la mutación segura" icon="puzzle">
+    Suscribite o desuscribite durante un emit: las bajas se marcan como tumba y los listeners nuevos recién disparan en el *próximo* evento.
+  </Card>
+  <Card title="Wildcards y `once`" icon="git-branch">
+    `onAny` ve todos los eventos para logging/replay; `once` se quita *antes* de correr, así nunca puede dispararse dos veces.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="event-bus" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Básico">
+
+```typescript
+import { EventBus } from '@engineweb/event-bus'
+
+interface GameEvents {
+  'player-died': { reason: string }
+  respawn: void
+  score: number
+}
+
+const bus = new EventBus<GameEvents>()
+
+// Payload tipado — un error en el nombre o el payload falla en compilación
+const off = bus.on('player-died', event => hud.show(event.reason))
+
+// Los eventos void se emiten sin ceremonia
+bus.once('respawn', () => audio.play('revive'))
+bus.emit('respawn')
+
+bus.emit('score', 42)
+off() // desuscripción idempotente
+```
+
+  </TabItem>
+  <TabItem label="Aislamiento de errores">
+
+```typescript
+const bus = new EventBus<GameEvents>({
+  onError: (error, type) => console.warn(`listener de ${type} falló`, error),
+})
+
+bus.on('score', () => {
+  throw new Error('boom')
+})
+bus.on('score', () => hud.refresh()) // sigue corriendo
+
+bus.emit('score', 1) // no lanza
+```
+
+  </TabItem>
+  <TabItem label="Logging / replay con wildcard">
+
+```typescript
+const off = bus.onAny((type, payload) => recorder.push({ type, payload }))
+
+bus.emit('player-died', { reason: 'lava' })
+off()
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="`emit` nunca lanza — salvo que tu `onError` lo haga">
+  Los fallos de listeners se capturan y reportan a través de `onError` (o `console.error`) mientras los
+  demás siguen corriendo. Si tu propio `onError` lanza, esa rechazo llega al llamador de `emit`.
+</Aside>
+
+## Referencia de la API
+
+### `new EventBus(options?)`
+
+| Opción    | Descripción                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| `onError` | `(error, type, listener) => void` llamado cuando un listener lanza. Predeterminado `console.error`. |
+
+Lanza `TypeError` si las opciones no son un objeto o `onError` no es una función.
+
+### Métodos
+
+| Método                            | Descripción                                                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `on(type, listener)`              | Suscribe. Devuelve una función de desuscripción idempotente.                                                                                     |
+| `once(type, listener)`            | Suscribe solo a la próxima ocurrencia; se quita antes de correr.                                                                                 |
+| `off(type, listener)`             | Desuscribe; acepta el listener original de un registro `once`. Devuelve si existía.                                                              |
+| `has(type, listener)`             | Si el listener está suscripto actualmente.                                                                                                      |
+| `onAny(listener)`                 | Suscribe a **todos** los eventos — `(type, payload) => void`. Devuelve una función de desuscripción.                                             |
+| `offAny(listener)`                | Desuscribe un listener wildcard.                                                                                                                 |
+| `emit(type, ...payload)`          | Publica; devuelve cuántos listeners corrieron (específicos + wildcard).                                                                         |
+| `listenerCount(type?)`            | Listeners vivos de un evento, o de **todos** los eventos si se omite.                                                                            |
+| `clear(type?)`                    | Quita todos los listeners de un evento, o de todos si se omite.                                                                                  |
+
+```typescript
+type EventMap = Record<string, unknown>
+type EventKey<E> = Extract<keyof E, string>
+type EventListener<E, K extends EventKey<E>> = (payload: E[K]) => void
+type AnyEventListener<E> = (type: EventKey<E>, payload: E[EventKey<E>]) => void
+type EmitArgs<E, K extends EventKey<E>> = undefined extends E[K] ? [payload?: E[K]] : [payload: E[K]]
+```
+
+## Notas
+
+- **¿Por qué un event bus?** Las llamadas directas acoplan sistemas: si el HUD importa al motor de audio, ninguno puede probarse ni reutilizarse solo. Los eventos hacen independientes a productores y consumidores — y el mapa tipado conserva la seguridad que pierden los eventos por string.
+- **Seguro ante mutaciones.** Desuscribirse durante un emit marca la ranura como tumba (el listener quitado no corre en ese emit); suscribirse a mitad de emit pospone el listener nuevo al próximo evento. Ambos mantienen estables los índices de iteración.
+- **Re-entran seguros.** Un `emit` anidado del mismo tipo despacha con contadores de profundidad y compacta las tumbas solo cuando el despacho externo termina.
+- **Alcance sin GC.** `emit`, `on` y `off` en estado estacionario no asignan nada más allá de los arrays iniciales; las tumbas se compactan in place.
+- **`once` se quita antes de correr.** Un manejador `once` que re-emite su propio evento no puede dispararse dos veces, y `off(type, listenerOriginal)` aún lo cancela.
+- **No es un reemplazo de AbortController.** Es un pub/sub en proceso para sistemas de juego — no cruza fronteras de worker ni de red.

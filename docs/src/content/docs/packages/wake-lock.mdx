@@ -1,0 +1,155 @@
+---
+title: '@engineweb/wake-lock'
+description: Keep the screen awake with automatic re-acquisition after visibility changes.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Keep the screen awake during play with the **Screen Wake Lock API**, with automatic re-acquisition after the browser releases the lock on visibility changes.
+
+Browsers release wake locks when the page is hidden, when battery saver kicks in, or when the OS decides to. This package holds the sentinel, tracks the player's intent and transparently requests a new lock when the page becomes visible again — unless you explicitly released it.
+
+<Badge text="auto re-acquire" variant="success" />
+<Badge text="visibility-aware" variant="note" />
+<Badge text="SSR-safe" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/wake-lock"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="One-line lifecycle" icon="rocket">
+    `request()`, `release()` and `dispose()` cover the whole lifecycle; `request()` is idempotent while active.
+  </Card>
+  <Card title="Survives tab switches" icon="star">
+    `visibilitychange` re-requests the lock when the page becomes visible and the player had requested it.
+  </Card>
+  <Card title="Explicit intent" icon="list-format">
+    `release()` disables re-acquisition until the next `request()`, so a pause menu really lets the screen sleep.
+  </Card>
+  <Card title="Hooks + injectable" icon="random">
+    `onRelease` / `onError` callbacks, plus fake `navigator` and `document` support for tests.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="wake-lock" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="Basic">
+
+```typescript
+import { WakeLock } from '@engineweb/wake-lock'
+
+const wakeLock = new WakeLock({
+  onRelease: () => console.log('screen may sleep again'),
+  onError: error => console.warn('wake lock failed', error),
+})
+
+if (wakeLock.isSupported) {
+  await wakeLock.request()
+}
+
+// Later, allow the screen to sleep
+await wakeLock.release()
+```
+
+  </TabItem>
+  <TabItem label="Game start / pause">
+
+```typescript
+const wakeLock = new WakeLock()
+
+startButton.addEventListener('click', async () => {
+  await wakeLock.request()
+  startGame()
+})
+
+pauseButton.addEventListener('click', async () => {
+  await wakeLock.release()
+  pauseGame()
+})
+```
+
+  </TabItem>
+  <TabItem label="Manual visibility handling">
+
+```typescript
+const wakeLock = new WakeLock({ autoReacquire: false })
+await wakeLock.request()
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !wakeLock.isActive) {
+    void wakeLock.request()
+  }
+})
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Secure context + user gesture">
+  The Screen Wake Lock API requires `https://` (or `localhost`) and browsers may reject requests made
+  without a user gesture or while the page is hidden. Always handle a `false` result and the `onError` hook.
+</Aside>
+
+## API reference
+
+### `new WakeLock(options?)`
+
+| Option          | Default | Description                                                                             |
+| --------------- | ------- | --------------------------------------------------------------------------------------- |
+| `navigator`     | global  | Navigator-like object used to read `wakeLock`.                                          |
+| `document`      | global  | Document-like object used for `visibilitychange` / `visibilityState`.                   |
+| `autoReacquire` | `true`  | Re-request the lock when the page becomes visible after a system release.               |
+| `onRelease`     | —       | Called whenever the sentinel is released, explicitly or by the browser.                  |
+| `onError`       | —       | Called with the rejection reason when `request()` or `release()` fails.                 |
+
+With `autoReacquire: true` the constructor attaches the visibility listener immediately. Invalid option shapes throw `TypeError`.
+
+### Properties
+
+| Property      | Description                                            |
+| ------------- | ------------------------------------------------------ |
+| `isSupported` | Whether `navigator.wakeLock.request` is available.     |
+| `isActive`    | Whether a sentinel is currently held and not released. |
+| `type`        | Always `'screen'`.                                     |
+
+### Methods
+
+| Method                              | Description                                                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `request(type?): Promise<boolean>`  | Acquires a sentinel. `true` when active (including already active), `false` when unsupported or rejected.  |
+| `release(): Promise<boolean>`       | Releases the sentinel and disables re-acquisition. `false` when nothing was active or the release failed.  |
+| `attach(): void`                    | Starts listening for `visibilitychange`. Idempotent.                                                       |
+| `detach(): void`                    | Stops listening for `visibilitychange` but keeps the current lock. Idempotent.                             |
+| `dispose(): void`                   | Detaches and releases without awaiting.                                                                    |
+
+```typescript
+type WakeLockType = 'screen'
+
+interface WakeLockOptions {
+  navigator?: Navigator
+  document?: Document
+  autoReacquire?: boolean
+  onRelease?: () => void
+  onError?: (error: unknown) => void
+}
+```
+
+## Browser notes
+
+- Locks are automatically released when the page is hidden; `autoReacquire` requests a new one on the next `visible` event.
+- An explicit `release()` clears the intent flag, so the screen stays free to sleep until the next `request()`.
+- Unsupported browsers report `isSupported === false`; `request()` and `release()` resolve `false` without throwing.
+- Keeping the screen on drains the battery faster — release the lock in menus, pause screens and cutscenes.

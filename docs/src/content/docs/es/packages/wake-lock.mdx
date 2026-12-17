@@ -1,0 +1,155 @@
+---
+title: '@engineweb/wake-lock'
+description: Mantén la pantalla encendida con readquisición automática tras cambios de visibilidad.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Mantén la pantalla encendida durante la partida con la **Screen Wake Lock API**, con readquisición automática después de que el navegador libere el bloqueo al cambiar la visibilidad.
+
+Los navegadores liberan los wake locks cuando la página se oculta, cuando entra el ahorro de batería o cuando el sistema operativo lo decide. Este paquete conserva el centinela, recuerda la intención del jugador y solicita un bloqueo nuevo de forma transparente cuando la página vuelve a estar visible — salvo que lo hayas liberado explícitamente.
+
+<Badge text="readquisición automática" variant="success" />
+<Badge text="consciente de visibilidad" variant="note" />
+<Badge text="seguro en SSR" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/wake-lock"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Ciclo de vida en una línea" icon="rocket">
+    `request()`, `release()` y `dispose()` cubren todo el ciclo; `request()` es idempotente mientras está activo.
+  </Card>
+  <Card title="Sobrevive al cambio de pestaña" icon="star">
+    `visibilitychange` vuelve a pedir el bloqueo cuando la página se muestra y el jugador lo había pedido.
+  </Card>
+  <Card title="Intención explícita" icon="list-format">
+    `release()` desactiva la readquisición hasta el siguiente `request()`, así el menú de pausa deja dormir la pantalla.
+  </Card>
+  <Card title="Hooks e inyectable" icon="random">
+    Callbacks `onRelease` / `onError`, además de `navigator` y `document` falsos para pruebas.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="wake-lock" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Básico">
+
+```typescript
+import { WakeLock } from '@engineweb/wake-lock'
+
+const wakeLock = new WakeLock({
+  onRelease: () => console.log('la pantalla ya puede dormir'),
+  onError: error => console.warn('falló el wake lock', error),
+})
+
+if (wakeLock.isSupported) {
+  await wakeLock.request()
+}
+
+// Más tarde, permitir que la pantalla se apague
+await wakeLock.release()
+```
+
+  </TabItem>
+  <TabItem label="Inicio / pausa">
+
+```typescript
+const wakeLock = new WakeLock()
+
+startButton.addEventListener('click', async () => {
+  await wakeLock.request()
+  startGame()
+})
+
+pauseButton.addEventListener('click', async () => {
+  await wakeLock.release()
+  pauseGame()
+})
+```
+
+  </TabItem>
+  <TabItem label="Visibilidad manual">
+
+```typescript
+const wakeLock = new WakeLock({ autoReacquire: false })
+await wakeLock.request()
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !wakeLock.isActive) {
+    void wakeLock.request()
+  }
+})
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Contexto seguro + gesto del usuario">
+  La Screen Wake Lock API requiere `https://` (o `localhost`) y los navegadores pueden rechazar
+  solicitudes sin gesto del usuario o con la página oculta. Maneja siempre el `false` y el hook `onError`.
+</Aside>
+
+## Referencia de la API
+
+### `new WakeLock(options?)`
+
+| Opción          | Por defecto | Descripción                                                                                 |
+| --------------- | ----------- | ------------------------------------------------------------------------------------------- |
+| `navigator`     | global      | Objeto tipo Navigator usado para leer `wakeLock`.                                           |
+| `document`      | global      | Objeto tipo Document usado para `visibilitychange` / `visibilityState`.                     |
+| `autoReacquire` | `true`      | Vuelve a pedir el bloqueo cuando la página se muestra tras una liberación del sistema.      |
+| `onRelease`     | —           | Se llama cuando el centinela se libera, de forma explícita o por el navegador.              |
+| `onError`       | —           | Se llama con el motivo del rechazo cuando fallan `request()` o `release()`.                 |
+
+Con `autoReacquire: true` el constructor añade el listener de visibilidad de inmediato. Las opciones con forma inválida lanzan `TypeError`.
+
+### Propiedades
+
+| Propiedad     | Descripción                                                     |
+| ------------- | --------------------------------------------------------------- |
+| `isSupported` | Indica si `navigator.wakeLock.request` está disponible.         |
+| `isActive`    | Indica si hay un centinela retenido y sin liberar.              |
+| `type`        | Siempre `'screen'`.                                             |
+
+### Métodos
+
+| Método                              | Descripción                                                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `request(type?): Promise<boolean>`  | Adquiere un centinela. `true` si está activo (incluido ya activo), `false` si no hay soporte o se rechaza.     |
+| `release(): Promise<boolean>`       | Libera el centinela y desactiva la readquisición. `false` si no había nada activo o la liberación falló.       |
+| `attach(): void`                    | Empieza a escuchar `visibilitychange`. Idempotente.                                                             |
+| `detach(): void`                    | Deja de escuchar `visibilitychange` pero conserva el bloqueo actual. Idempotente.                              |
+| `dispose(): void`                   | Desengancha y libera sin esperar.                                                                               |
+
+```typescript
+type WakeLockType = 'screen'
+
+interface WakeLockOptions {
+  navigator?: Navigator
+  document?: Document
+  autoReacquire?: boolean
+  onRelease?: () => void
+  onError?: (error: unknown) => void
+}
+```
+
+## Notas del navegador
+
+- Los bloqueos se liberan automáticamente cuando la página se oculta; `autoReacquire` pide uno nuevo en el siguiente evento `visible`.
+- Un `release()` explícito borra la intención, así la pantalla puede apagarse hasta el próximo `request()`.
+- Los navegadores sin soporte reportan `isSupported === false`; `request()` y `release()` resuelven `false` sin lanzar errores.
+- Mantener la pantalla encendida consume más batería — libera el bloqueo en menús, pausas y cinemáticas.

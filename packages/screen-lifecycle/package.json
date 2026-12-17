@@ -1,0 +1,41 @@
+{
+  "name": "@engineweb/screen-lifecycle",
+  "version": "0.0.1",
+  "description": "Pause and resume browser games on visibility, focus and page lifecycle transitions (Page Visibility + Page Lifecycle)",
+  "keywords": [
+    "game-loop",
+    "pause",
+    "resume",
+    "visibility",
+    "page-lifecycle",
+    "pagehide",
+    "freeze",
+    "ssr",
+    "browser"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "src", "README.md", "CHANGELOG.md", "LICENSE"],
+  "scripts": {
+    "build": "tsdown index.ts --format esm --dts --clean --no-fixed-extension",
+    "test": "vitest run --passWithNoTests",
+    "coverage": "vitest run --coverage --passWithNoTests"
+  },
+  "license": "MIT",
+  "repository": {
+    "directory": "packages/screen-lifecycle",
+    "type": "git",
+    "url": "https://github.com/OctaEDLP00/engineweb.git"
+  },
+  "bugs": "https://github.com/OctaEDLP00/engineweb/issues",
+  "homepage": "https://github.com/OctaEDLP00/engineweb#readme"
+}

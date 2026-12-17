@@ -1,0 +1,166 @@
+---
+title: '@engineweb/replay-recorder'
+description: Grabación de entradas por tick con playback determinista y un formato JSON validado.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Grabación y reproducción de entradas para repeticiones y depuración — frames marcados por tick, consultas de estado deterministas y un formato JSON validado.
+
+El grabador es agnóstico de la fuente: alimentalo con lo que consuma tu simulación de paso fijo — un snapshot de acciones de [`input-manager`](/es/packages/input-manager), un bitmask empaquetado, una decisión de IA — y reproducilo determinísticamente después.
+
+<Badge text="ticks estrictamente crecientes" variant="success" />
+<Badge text="stateAt() determinista" variant="note" />
+<Badge text="grabación sin asignaciones" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/replay-recorder"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Frames marcados por tick" icon="rocket">
+    `record(tick, data)` una vez por tick de simulación de paso fijo; los ticks deben aumentar *estrictamente*, así un bug de orden falla en el sitio de grabación en vez de corromper el playback después.
+  </Card>
+  <Card title="Determinista `stateAt(tick)`" icon="stopwatch">
+    Búsqueda binaria que devuelve el input vigente en cualquier tick — los frames mantienen el estado del anterior entre grabaciones — más un cursor `seek`/`seekTick`/`next` para paso frame a frame.
+  </Card>
+  <Card title="Formato JSON validado" icon="shield">
+    `serializeReplay` / `parseReplay` comparten un validador con el constructor del playback: frames malformados y ticks desordenados se rechazan, y una versión de formato **más nueva** se rechaza en vez de descartar datos en silencio.
+  </Card>
+  <Card title="Grabaciones acotadas" icon="resize">
+    `capacity` opcional con `overflow: 'throw'` (predeterminado — nunca perder input en silencio) o `'drop-oldest'` para una ventana móvil con contador `dropped`.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="replay-recorder" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Grabar">
+
+```typescript
+import { InputRecorder } from '@engineweb/replay-recorder'
+
+const recorder = new InputRecorder<number>({
+  capacity: 60 * 60 * 5, // 5 minutos a 60 Hz
+  overflow: 'drop-oldest',
+  meta: { name: 'boss-fight', tickRate: 60, seed: 42 },
+})
+
+function fixedUpdate(tick: number): void {
+  const bits = (input.isPressed('jump') ? 1 : 0) | (input.isPressed('fire') ? 2 : 0)
+  recorder.record(tick, bits) // primitiva → cero asignaciones
+  simulate(bits)
+}
+```
+
+  </TabItem>
+  <TabItem label="Reproducir">
+
+```typescript
+import { InputPlayback, parseReplay } from '@engineweb/replay-recorder'
+
+const playback = new InputPlayback(parseReplay<number>(savedJson))
+
+// Re-simular determinísticamente: el cursor es irrelevante acá
+for (let tick = 0; tick <= playback.lastTick; tick++) {
+  simulate(playback.stateAt(tick)) // undefined antes del primer frame
+}
+
+// O paso a frame en un overlay de debug
+playback.seekTick(300) // reanudar justo después del tick 300
+while (!playback.done) {
+  const frame = playback.next()
+  draw(frame)
+}
+```
+
+  </TabItem>
+  <TabItem label="Serializar">
+
+```typescript
+import { serializeReplay } from '@engineweb/replay-recorder'
+
+const json = serializeReplay(recorder.snapshot()) // valida antes de escribir
+await navigator.clipboard.writeText(json) // pegalo en el issue
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Los frames guardan referencias">
+  `record` guarda el valor por defecto — grabá valores frescos (o primitivas, como el bitmask de
+  arriba, que se copian por valor) y no los mutés después. Pasá `clone: data => ({ ...data })` cuando
+  grabés un objeto mutable reutilizado.
+</Aside>
+
+## Referencia de la API
+
+### `new InputRecorder<T>(options?)`
+
+| Opción     | Descripción                                                                                                                |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `capacity` | Máximo de frames. Entero positivo; omitir para crecimiento ilimitado.                                                     |
+| `overflow` | `'throw'` (predeterminado con `capacity`) rechaza el registro; `'drop-oldest'` evita el más viejo y lo cuenta en `dropped`. |
+| `meta`     | `ReplayMeta` escrito en cada `snapshot()`.                                                                                 |
+| `clone`    | Copia `(data) => data` aplicada por registro. Predeterminado: guardar la referencia.                                        |
+
+| Miembro                                | Descripción                                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `record(tick, data)`                   | Agrega un frame. Los ticks son enteros no negativos y deben aumentar estrictamente.                    |
+| `frame(index)`                         | Materializa `{ tick, data }`, o `undefined` fuera de rango (asigna memoria).                            |
+| `snapshot()`                           | `Replay<T>` independiente — registros posteriores no lo afectan (asigna; fin de la grabación).          |
+| `clear()`                              | Borra frames; conserva metadata y `dropped`.                                                            |
+| `length` / `capacity` / `dropped`      | Contabilidad (`capacity` es `Infinity` si es ilimitado).                                                |
+| `firstTick` / `lastTick`               | Límites de tick, `-1` si está vacío.                                                                    |
+| `meta`                                 | Objeto metadata vivo — seteá `createdAt`/`name` antes del snapshot.                                     |
+
+### `new InputPlayback<T>(replay)`
+
+Valida el replay en construcción (mismas reglas que `parseReplay`).
+
+| Miembro                                 | Descripción                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `stateAt(tick)`                         | Datos del último frame con `tick <= t`; `undefined` antes del primero. Lookup puro O(log n) — el cursor nunca se mueve.   |
+| `next()`                                | Frame bajo el cursor, luego avanza; `undefined` al terminar. Prestado — no mutar.                                         |
+| `seek(index)`                           | Posiciona el cursor en `index` (`[0, frameCount]`; `frameCount` = listo).                                                  |
+| `seekTick(tick)`                        | Posiciona el cursor justo después de todo frame en o antes de `tick` — reanudar a mitad de replay.                         |
+| `reset()`                               | Retrocede el cursor al primer frame.                                                                                      |
+| `index` / `done`                        | Estado del cursor.                                                                                                        |
+| `frameCount` / `firstTick` / `lastTick` / `replay` | Límites del replay y el objeto subyacente.                                                   |
+
+### Serialización y validación
+
+```typescript
+serializeReplay(replay): string // valida, luego JSON.stringify
+parseReplay<T>(json): Replay<T> // JSON.parse + validación completa
+validateReplay(value): asserts value is Replay<unknown> // para payloads de worker/red
+```
+
+```typescript
+interface Replay<T> {
+  version: number // REPLAY_FORMAT_VERSION (1) al escribirlo este paquete
+  meta: ReplayMeta // { name?, createdAt?, tickRate?, … }
+  frames: Array<ReplayFrame<T>> // orden estrictamente creciente de ticks
+}
+```
+
+## Notas
+
+- **Grabá desde el tick de paso fijo, no desde `requestAnimationFrame`.** El playback determinista necesita un reloj estable; un grabador a tasa de render embebería el jitter de frames en la replay. `meta.tickRate` documenta la conversión a tiempo de pared.
+- **Ticks estrictamente crecientes son todo el contrato.** Un tick duplicado o hacia atrás lanza `RangeError` en `record` — el bug se captura donde ocurre, no en un bisect sobre un archivo corrupto.
+- **`stateAt` interpola manteniendo el valor.** Entre dos ticks grabados el input anterior sigue vigente — el input se muestrea por tick, así que "qué se mantenía en el tick 17" está bien definido aunque solo grabases cada otro tick.
+- **`'throw'` es el overflow predeterminado porque la pérdida silenciosa arruina los reportes de bugs** — una replay sin sus frames cruciales es peor que un error. Usá `'drop-oldest'` para capturas siempre activas y mirá `dropped`.
+- **Las versiones de formato se rechazan, no se adivinan.** `parseReplay` sobre un archivo versión 2 lanza `RangeError` avisando que es de una build más nueva — la misma política que los rechazos de versiones futuras de `game-save`.
+- **`snapshot()` desacopla.** El `Replay` devuelto copia la lista de frames (metadata con copia superficial), así que seguir grabando nunca muta una replay ya guardada o serializada.
+- **JSON es el formato de intercambio, no el camino caliente.** `serializeReplay` asigna y valida a propósito — llamalo cuando termine la grabación, y mantené `record` en el loop de ticks.

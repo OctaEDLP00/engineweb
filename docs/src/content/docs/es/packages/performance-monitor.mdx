@@ -1,0 +1,170 @@
+---
+title: '@engineweb/performance-monitor'
+description: Ring buffers de FPS, un profiler sin GC y snapshots del heap JS.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Medición de rendimiento para juegos — ring buffers de FPS y frame times, un profiler sin GC y snapshots del heap JS.
+
+Todo en el camino caliente está preasignado: pasar frame y abrir/cerrar scopes del profiler no asigna memoria. El reloj es inyectable, así que todo el paquete es testeable sin navegador.
+
+<Badge text="camino caliente sin GC" variant="success" />
+<Badge text="ring buffer de frame times" variant="note" />
+<Badge text="snapshots del heap" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/performance-monitor"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="FPS sin tirones de GC" icon="rocket">
+    Un anillo fijo `Float64Array` de duraciones de frame — `fps`, frame time promedio/mínimo/máximo/último y un contador de jank con `longFrames(threshold)`.
+  </Card>
+  <Card title="Secciones con nombre" icon="stopwatch">
+    `begin`/`end`/`measure` con anidamiento, stats por sección (calls, total, min, max, last, avg) y un toggle `enabled` en runtime.
+  </Card>
+  <Card title="Presión de memoria" icon="database">
+    `memoryInfo()` y `memoryPressure()` leen el `performance.memory` de Chromium y devuelven `null` en el resto — el mismo overlay corre en todos lados.
+  </Card>
+  <Card title="Reloj inyectable" icon="random">
+    Pasá tu propio `now()` para tests deterministas; el profiler hasta rechaza un tiempo no finito en vez de corromper las stats.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="performance-monitor" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Overlay de FPS">
+
+```typescript
+import { FrameMonitor } from '@engineweb/performance-monitor'
+
+const monitor = new FrameMonitor({ sampleSize: 60 })
+
+function render() {
+  monitor.tick()
+  overlay.setText(`${monitor.fps.toFixed(0)} fps · ${monitor.lastFrameTime.toFixed(1)} ms`)
+}
+```
+
+  </TabItem>
+  <TabItem label="Profiling">
+
+```typescript
+import { Profiler } from '@engineweb/performance-monitor'
+
+const profiler = new Profiler()
+
+profiler.begin('simulate')
+world.step(dt)
+profiler.end('simulate')
+
+profiler.measure('render', () => renderer.draw(scene))
+
+// Overlay de debug, una vez por segundo — no por frame
+for (const section of profiler.report()) {
+  console.log(`${section.name}: ${section.avg.toFixed(2)} ms promedio en ${section.calls} llamadas`)
+}
+```
+
+  </TabItem>
+  <TabItem label="Presión de memoria">
+
+```typescript
+import { memoryInfo, memoryPressure } from '@engineweb/performance-monitor'
+
+const info = memoryInfo()
+if (info) console.log(`${(info.usedJSHeapSize / 1048576).toFixed(1)} MB de heap`)
+
+const pressure = memoryPressure()
+if (pressure !== null && pressure > 0.9) unloadIdleAssets()
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="`performance.memory` es solo de Chromium">
+  Firefox, Safari y Node no exponen el heap, así que `memoryInfo()` devuelve `null` ahí. Los valores
+  además están cuantizados en cubetas de ~10 MB — sirven para umbrales de presión, no para rastrear
+  leaks. Para la API estándar usá `performance.measureUserAgentSpecificMemory()`, que requiere una
+  página cross-origin-isolated.
+</Aside>
+
+## Referencia de la API
+
+### `new FrameMonitor(options?)`
+
+| Opción       | Descripción                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `sampleSize` | Frames conservados en el ring buffer. Entero positivo. Predeterminado `120` (dos segundos a 60 Hz). |
+| `now`        | Fuente de tiempo en milisegundos. Predeterminado `performance.now()`.                       |
+
+| Miembro                             | Descripción                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| `tick(now?)`                        | Registra un frame y devuelve el FPS promedio actual. El primer llamado fija el origen y devuelve 0. |
+| `fps`                               | FPS promedio de la ventana.                                                              |
+| `lastFrameTime`                     | Duración del frame más reciente, en ms.                                                  |
+| `avgFrameTime` / `minFrameTime` / `maxFrameTime` | Estadísticas de la ventana, en ms.                                           |
+| `samples` / `sampleSize`            | Frames registrados y capacidad de la ventana.                                            |
+| `longFrames(threshold)`             | Frames de la ventana de al menos `thresholdMs` (contador de jank).                       |
+| `stats`                             | Snapshot completo `FrameStats` (asigna — para volcados de HUD).                          |
+| `reset()`                           | Vacía la ventana y olvida el origen.                                                     |
+
+### `new Profiler(options?)`
+
+| Opción     | Descripción                                                                    |
+| ---------- | ------------------------------------------------------------------------------ |
+| `now`      | Fuente de tiempo en milisegundos. Predeterminado `performance.now()`.         |
+| `enabled`  | Cuando es `false`, los scopes son no-ops. Predeterminado `true`. Seteable en runtime. |
+
+| Miembro                            | Descripción                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `begin(name)`                     | Abre un scope. Lanza `RangeError` al superar el límite de 64 niveles.                                    |
+| `end(name?)`                      | Cierra el scope interno y devuelve su duración en ms. Un nombre opcional debe coincidir con el `begin` que cierra. |
+| `measure(name, fn)`               | Cronometra un callback y devuelve su resultado; el scope se cierra aunque `fn` lance.                   |
+| `stats(name)`                     | `SectionStats` (`calls`, `total`, `min`, `max`, `last`, `avg`) o `undefined`.                           |
+| `report()`                        | Stats de todas las secciones, ordenadas por total (asigna — solo para dumps de debug).                  |
+| `reset()`                         | Borra todos los registros y cierra scopes abiertos.                                                      |
+| `enabled` / `depth` / `sectionCount` | Toggle en runtime y contabilidad.                                                                    |
+
+```typescript
+interface SectionStats {
+  name: string
+  calls: number
+  total: number
+  min: number
+  max: number
+  last: number
+  avg: number
+}
+```
+
+### Helpers de memoria
+
+```typescript
+memoryInfo(performanceLike?): MemoryInfo | null // { usedJSHeapSize, totalJSHeapSize, jsHeapSizeLimit }
+memoryPressure(performanceLike?): number | null // usado / límite, en (0, 1]
+```
+
+Ambos aceptan un `performance` duck-typed para tests y devuelven `null` donde el heap no está expuesto.
+
+## Notas
+
+- **Alcance sin GC.** `tick()`, `begin()`, `end()` y `measure()` no asignan memoria después de la construcción: la ventana de frames es un `Float64Array`, el stack del profiler está preasignado y los registros de sección se crean una vez por nombre. Solo `stats`/`report` construyen objetos.
+- **`tick()` desde render, no desde update.** El frame time mide el pipeline de pantalla; si pasás por step de simulación, el número de FPS refleja tu tasa de actualización.
+- **`sampleSize` intercambia reacción por suavidad.** 120 frames suaviza un número jittery pero tarda dos segundos en reaccionar; 30–60 da un overlay más ágil.
+- **Los pairs mal cruzados del profiler lanzan.** Un `end('name')` que no coincide con el `begin` abierto lanza de inmediato — los bugs de instrumentación aparecen en dev en vez de distorsionar las stats en silencio.
+- **`enabled: false` mantiene el balance de pares.** Los scopes deshabilitados se empujan como marcadores, así los conteos de `begin`/`end` quedan consistentes al alternar el profiling en runtime.
+- **`report()` ordena por tiempo total** y asigna memoria a propósito: es para un volcado de HUD una vez por segundo, no para un callback de frame.

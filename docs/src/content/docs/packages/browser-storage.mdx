@@ -1,0 +1,217 @@
+---
+title: '@engineweb/browser-storage'
+description: IndexedDB and Cache API persistence for saves, settings and assets.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../components/Installation.astro'
+
+Persistence for browser games — **saves**, **settings** and **assets** — behind one tiny asynchronous API.
+
+`localStorage` is synchronous, string-only and capped at a few megabytes. This package uses **IndexedDB** for structured data and the **Cache API** for large binary assets, with an in-memory backend so the same code runs in tests, workers and SSR.
+
+<Badge text="zero dependencies" variant="success" />
+<Badge text="structured clones" variant="note" />
+<Badge text="SSR safe" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/browser-storage"
+  variant="minimal"
+  icon="github"
+>
+  Browse package source
+</LinkButton>
+
+## Features
+
+<CardGrid stagger>
+  <Card title="One interface" icon="puzzle">
+    `IndexedDbStorage`, `MemoryStorage` and the `BrowserStorage` facade all implement the same `StorageBackend` contract.
+  </Card>
+  <Card title="Automatic fallback" icon="random">
+    `BrowserStorage` picks IndexedDB when it exists and memory otherwise, so imports never crash during SSR.
+  </Card>
+  <Card title="Namespaces" icon="seti:folder">
+    `storage.namespace('saves')` prefixes keys as `saves:slot-1` and isolates `keys()` and `clear()`.
+  </Card>
+  <Card title="Asset cache" icon="open-book">
+    `AssetCache` wraps `caches.open()` with `match`, `put`, `delete`, `keys` and `clear` for responses and streams.
+  </Card>
+</CardGrid>
+
+## Installation
+
+<Installation package="browser-storage" />
+
+## Usage
+
+<Tabs>
+  <TabItem label="Saves & settings">
+
+```typescript
+import { BrowserStorage } from '@engineweb/browser-storage'
+
+const storage = await BrowserStorage.open({ database: 'my-game' })
+
+const saves = storage.namespace('saves')
+const settings = storage.namespace('settings')
+
+await saves.set('slot-1', { level: 3, hp: 12, inventory: ['sword', 'potion'] })
+await settings.set('volume', 0.8)
+
+const save = await saves.get<{ level: number }>('slot-1')
+const volume = (await settings.get<number>('volume')) ?? 1
+```
+
+Keys are physically stored as `saves:slot-1` and `settings:volume`, but each namespace only sees its own entries.
+
+  </TabItem>
+  <TabItem label="Explicit backends">
+
+```typescript
+import { IndexedDbStorage, MemoryStorage } from '@engineweb/browser-storage'
+
+const persistent = new IndexedDbStorage({
+  database: 'my-game',
+  store: 'saves',
+  version: 2, // bump when adding object stores
+})
+
+const ephemeral = new MemoryStorage()
+await ephemeral.set('draft', { level: 1 })
+```
+
+The object store is created automatically during `upgradeneeded`.
+
+  </TabItem>
+  <TabItem label="Asset cache">
+
+```typescript
+import { AssetCache } from '@engineweb/browser-storage'
+
+const assets = new AssetCache('my-game-v1')
+
+async function loadSprite(url: string): Promise<Response> {
+  const cached = await assets.match(url)
+  if (cached) return cached
+
+  const response = await fetch(url)
+  if (response.ok) await assets.put(url, response.clone())
+  return response
+}
+
+await assets.clear() // e.g. when shipping a new build
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="SSR and tests">
+  Without `indexedDB` / `caches`, the facade falls back to memory and `AssetCache`
+  rejects with a clear error. Inject fakes with `factory` / `cacheStorage`, or pass
+  `{ backend: new MemoryStorage() }` to `BrowserStorage`:
+
+```typescript
+const storage = new BrowserStorage({ backend: new MemoryStorage() })
+```
+
+</Aside>
+
+## API reference
+
+### `StorageBackend`
+
+```typescript
+interface StorageBackend {
+  get<T>(key: string): Promise<T | undefined>
+  set<T>(key: string, value: T): Promise<void>
+  delete(key: string): Promise<boolean>
+  clear(): Promise<void>
+  keys(): Promise<Array<string>>
+  has(key: string): Promise<boolean>
+}
+```
+
+All methods reject with `TypeError` for empty or non-string keys.
+
+### `MemoryStorage`
+
+| Member              | Description                                                                 |
+| ------------------- | --------------------------------------------------------------------------- |
+| `get` / `set` / ... | Full backend contract.                                                      |
+| `size`              | Number of stored entries.                                                   |
+
+Values are deep-cloned with `structuredClone` (or a JSON fallback) on read and write, so callers never share references with the store.
+
+### `IndexedDbStorage`
+
+```typescript
+new IndexedDbStorage(options?: {
+  database?: string // 'engineweb'
+  store?: string // 'keyval'
+  version?: number // 1
+  factory?: IDBFactory // globalThis.indexedDB
+})
+```
+
+| Member           | Description                                                                   |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `ready()`        | Opens the connection eagerly so boot-time failures surface immediately.       |
+| `delete(key)`    | Resolves `true` only when the key existed.                                    |
+| `keys()`         | String keys from `getAllKeys()`.                                              |
+| `close()`        | Closes the connection; the next operation reopens it.                         |
+| `database/store` | Configured names.                                                             |
+
+When `indexedDB` is unavailable and no `factory` is provided, operations reject with an explanatory error instead of a `ReferenceError`.
+
+### `AssetCache`
+
+```typescript
+new AssetCache(name: string, options?: { cacheStorage?: CacheStorage })
+```
+
+| Method                   | Description                                                |
+| ------------------------ | ---------------------------------------------------------- |
+| `match(request)`         | Cached `Response`, or `undefined` on a miss.               |
+| `put(request, response)` | Stores or replaces a response.                             |
+| `delete(request)`        | Removes one entry; resolves `true` when it existed.        |
+| `keys()`                 | Every cached `Request`.                                    |
+| `clear()`                | Deletes every entry (the Cache API has no native `clear`). |
+
+An empty name throws `TypeError`; without the Cache API, operations reject with a clear error.
+
+### `BrowserStorage`
+
+```typescript
+new BrowserStorage(options?: {
+  database?: string
+  store?: string
+  version?: number
+  backend?: StorageBackend
+})
+
+static open(options?): Promise<BrowserStorage>
+```
+
+| Member           | Description                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `backend`        | Backend in use: `IndexedDbStorage`, `MemoryStorage` or an injected one.             |
+| `isPersistent`   | `true` when backed by IndexedDB.                                                   |
+| `namespace(name)`| Key-prefixed `StorageNamespace` view over the same backend.                        |
+| `open()`         | Constructs the facade and awaits `IndexedDbStorage.ready()`.                        |
+
+### `StorageNamespace`
+
+Implements `StorageBackend` with a `name:` prefix. `keys()` strips the prefix and `clear()` only deletes entries inside the namespace. Exposes `name`, `prefix` and `backend`.
+
+<Aside type="caution" title="Storage can be evicted">
+  Browsers may clear IndexedDB and Cache API data under storage pressure or in
+  private mode. Treat both as caches: keep a server-side copy of anything that
+  must survive.
+</Aside>
+
+## Notes
+
+- IndexedDB stores structured clones, not JSON — `Map`, `Set`, `Date`, `Blob` and `ArrayBuffer` round-trip intact.
+- `AssetCache.put` follows Cache API rules: only `GET` requests over `http(s)` can be stored.
+- Connections open lazily; use `BrowserStorage.open()` at boot to catch blocked upgrades early.

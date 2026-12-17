@@ -1,0 +1,147 @@
+---
+title: '@engineweb/fullscreen-manager'
+description: Gestor SSR-safe de la Fullscreen API con seguimiento de estado y fallbacks webkit.
+---
+
+import { Aside, Badge, Card, CardGrid, LinkButton, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components'
+import Installation from '../../../../components/Installation.astro'
+
+Un envoltorio diminuto sobre la Fullscreen API que mantiene `isFullscreen` y `element` sincronizados con el navegador, normaliza implementaciones que devuelven promesas o `void`, soporta prefijos `webkit` y convierte cada fallo en un resultado `false` más un callback `onError`.
+
+Pensado para juegos y aplicaciones de canvas a pantalla completa que no pueden permitirse un `ReferenceError` durante el renderizado en servidor ni una promesa rechazada sin capturar cuando el navegador bloquea la petición.
+
+<Badge text="cero dependencias" variant="success" />
+<Badge text="compatible con SSR" variant="note" />
+<Badge text="fallbacks webkit" variant="tip" />
+
+<LinkButton
+  href="https://github.com/OctaEDLP00/engineweb/tree/main/packages/fullscreen-manager"
+  variant="minimal"
+  icon="github"
+>
+  Ver código del paquete
+</LinkButton>
+
+## Características
+
+<CardGrid stagger>
+  <Card title="Una única fuente de verdad" icon="approve-check">
+    `isFullscreen` y `element` siempre reflejan `document.fullscreenElement`, actualizados desde `fullscreenchange` y resincronizados tras cada petición.
+  </Card>
+  <Card title="Nunca lanza" icon="warning">
+    `request()`, `exit()` y `toggle()` resuelven `true` / `false`; los rechazos y valores lanzados van a `onError` en lugar de escapar como promesas sin manejar.
+  </Card>
+  <Card title="Exactamente una vez" icon="setting">
+    `onChange(isFullscreen, element)` solo se dispara en transiciones reales, incluso cuando el navegador resuelve la promesa y además emite un evento.
+  </Card>
+  <Card title="Testeable por diseño" icon="puzzle">
+    Inyecta `document`, `target` y `element` para controlar el gestor desde tests unitarios o un host no estándar.
+  </Card>
+</CardGrid>
+
+## Instalación
+
+<Installation package="fullscreen-manager" />
+
+## Uso
+
+<Tabs>
+  <TabItem label="Alternar un canvas">
+
+```typescript
+import { FullscreenManager } from '@engineweb/fullscreen-manager'
+
+const fullscreen = new FullscreenManager({
+  onChange: (active, element) => {
+    document.body.classList.toggle('is-fullscreen', active)
+    console.log(active ? `${element?.tagName} is fullscreen` : 'windowed')
+  },
+  onError: error => console.warn('fullscreen failed', error),
+})
+
+button.addEventListener('click', () => fullscreen.toggle(gameCanvas))
+```
+
+  </TabItem>
+  <TabItem label="Control explícito">
+
+```typescript
+if (await fullscreen.request(gameCanvas)) {
+  console.log('accepted')
+}
+
+await fullscreen.exit()
+fullscreen.dispose() // teardown: elimina todos los listeners
+```
+
+  </TabItem>
+  <TabItem label="SSR / framework">
+
+```typescript
+// Sin document en el servidor: isSupported === false, los métodos resuelven false.
+const fullscreen = new FullscreenManager()
+
+if (fullscreen.isSupported) {
+  renderFullscreenButton()
+}
+```
+
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="Las peticiones requieren un gesto del usuario">
+  Los navegadores rechazan `requestFullscreen()` fuera de un manejador de clic o tecla. El rechazo
+  se reporta por `onError` y `request()` resuelve `false` — nunca lanza.
+</Aside>
+
+## Referencia de la API
+
+### `new FullscreenManager(options?)`
+
+| Opción       | Tipo                                                        | Descripción                                                                     |
+| ------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `document`   | `Document`                                                  | Documento a controlar. Por defecto el `document` global, o `null` en el servidor. |
+| `target`     | `EventTarget`                                               | Recibe `fullscreenchange` / `fullscreenerror`. Por defecto el documento.        |
+| `element`    | `Element`                                                   | Elemento por defecto para `request()` cuando no se pasa argumento.              |
+| `autoAttach` | `boolean`                                                   | Adjunta los listeners en el constructor. Por defecto `true`.                    |
+| `onChange`   | `(isFullscreen: boolean, element: Element \| null) => void` | Se llama una vez por transición de pantalla completa.                           |
+| `onError`    | `(error: unknown) => void`                                  | Recibe motivos de rechazo, valores lanzados y eventos `fullscreenerror`.        |
+
+### Miembros
+
+| Miembro        | Tipo              | Descripción                                                              |
+| -------------- | ----------------- | ------------------------------------------------------------------------ |
+| `isSupported`  | `boolean`         | Indica si el documento expone la Fullscreen API.                         |
+| `isFullscreen` | `boolean`         | Indica si hay un elemento a pantalla completa.                           |
+| `element`      | `Element \| null` | Elemento actualmente a pantalla completa (no el configurado por defecto). |
+
+### Métodos
+
+| Método              | Devuelve           | Descripción                                                               |
+| ------------------- | ------------------ | ------------------------------------------------------------------------- |
+| `request(element?)` | `Promise<boolean>` | Solicita pantalla completa. Resuelve `false` si no se soporta o se rechaza. |
+| `exit()`            | `Promise<boolean>` | Sale de pantalla completa. Resuelve `true` si ya estaba en ventana.       |
+| `toggle(element?)`  | `Promise<boolean>` | Sale si está a pantalla completa; si no, solicita.                        |
+| `attach(target?)`   | `void`             | Empieza a escuchar; idempotente para el mismo target.                     |
+| `detach()`          | `void`             | Deja de escuchar; seguro de llamar repetidamente.                         |
+| `dispose()`         | `void`             | Desadjunta e inutiliza el gestor; las peticiones posteriores resuelven `false`. |
+
+```typescript
+interface FullscreenManagerOptions {
+  document?: Document
+  target?: EventTarget
+  element?: Element
+  autoAttach?: boolean
+  onChange?: (isFullscreen: boolean, element: Element | null) => void
+  onError?: (error: unknown) => void
+}
+```
+
+## Notas
+
+- **`request()` resuelve cuando el navegador acepta**, lo que puede ocurrir antes de que se emita `fullscreenchange`. El gestor relee `document.fullscreenElement` tras resolverse la promesa, así que `onChange` sigue ejecutándose como máximo una vez por transición.
+- **`exit()` en ventana resuelve `true`** sin llamar al navegador, porque varios motores rechazan `exitFullscreen()` en esa situación.
+- **`onError` puede dispararse dos veces** en navegadores que rechazan la promesa y además emiten `fullscreenerror` por el mismo fallo — son señales independientes.
+- **Los entornos no soportados no son errores.** Los métodos resuelven `false` y no se llama a `onError`; usa `isSupported` para ocultar la interfaz.
+- **iOS Safari es especial.** `isSupported` refleja la presencia de la API, no el soporte por elemento: versiones antiguas de iOS solo permiten pantalla completa en elementos `<video>`.
+- **`element` es estado, no configuración.** Es el elemento actualmente a pantalla completa; el valor por defecto solo lo usa `request()`.

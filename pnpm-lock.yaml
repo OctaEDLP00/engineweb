@@ -226,21 +226,45 @@ importers:
       '@engineweb/audio-synthesis':
         specifier: workspace:*
         version: link:../packages/audio-synthesis
+      '@engineweb/browser-storage':
+        specifier: workspace:*
+        version: link:../packages/browser-storage
       '@engineweb/effect-asset-pipeline':
         specifier: workspace:*
         version: link:../packages/effect-asset-pipeline
+      '@engineweb/fullscreen-manager':
+        specifier: workspace:*
+        version: link:../packages/fullscreen-manager
+      '@engineweb/haptics':
+        specifier: workspace:*
+        version: link:../packages/haptics
+      '@engineweb/input-manager':
+        specifier: workspace:*
+        version: link:../packages/input-manager
       '@engineweb/net-interpolator':
         specifier: workspace:*
         version: link:../packages/net-interpolator
+      '@engineweb/pointer-lock':
+        specifier: workspace:*
+        version: link:../packages/pointer-lock
+      '@engineweb/screen-lifecycle':
+        specifier: workspace:*
+        version: link:../packages/screen-lifecycle
       '@engineweb/signal-ecs':
         specifier: workspace:*
         version: link:../packages/signal-ecs
       '@engineweb/typed-spatial-hash':
         specifier: workspace:*
         version: link:../packages/typed-spatial-hash
+      '@engineweb/wake-lock':
+        specifier: workspace:*
+        version: link:../packages/wake-lock
       '@engineweb/wasm-physics-binding':
         specifier: workspace:*
         version: link:../packages/wasm-physics-binding
+      '@engineweb/web-audio-engine':
+        specifier: workspace:*
+        version: link:../packages/web-audio-engine
       '@engineweb/worker-terrain':
         specifier: workspace:*
         version: link:../packages/worker-terrain
@@ -253,11 +277,35 @@ importers:
 
   packages/audio-synthesis: {}
 
+  packages/browser-storage: {}
+
+  packages/collision-query:
+    dependencies:
+      '@engineweb/typed-spatial-hash':
+        specifier: workspace:*
+        version: link:../typed-spatial-hash
+
   packages/effect-asset-pipeline:
     dependencies:
       effect:
         specifier: ^4.2.0
         version: 4.2.0
+
+  packages/event-bus: {}
+
+  packages/fullscreen-manager: {}
+
+  packages/game-clock: {}
+
+  packages/game-loop: {}
+
+  packages/game-math: {}
+
+  packages/game-save: {}
+
+  packages/haptics: {}
+
+  packages/input-manager: {}
 
   packages/net-interpolator:
     dependencies:
@@ -265,13 +313,29 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
 
+  packages/performance-monitor: {}
+
+  packages/pointer-lock: {}
+
+  packages/random-seed: {}
+
+  packages/render-device: {}
+
+  packages/replay-recorder: {}
+
+  packages/screen-lifecycle: {}
+
   packages/signal-ecs: {}
 
   packages/skeletal-gpu: {}
 
   packages/typed-spatial-hash: {}
 
+  packages/wake-lock: {}
+
   packages/wasm-physics-binding: {}
+
+  packages/web-audio-engine: {}
 
   packages/worker-terrain: {}
 
